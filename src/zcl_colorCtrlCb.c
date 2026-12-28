@@ -398,6 +398,9 @@ static u16 effectGap = 0;
 /* WLED/FastLED-inspired fire (Fire2012) single-zone simulation */
 #define EFFECT_FIRE_CELLS 24
 static u8 fireHeat[EFFECT_FIRE_CELLS];
+/* Old-HA-script-style lively fire: fast random colour/brightness jumps */
+static u16 fireLastTick = 0;
+static u8 fireLevel = 255;
 /* WLED-style candle brightness state */
 static u8 candleS = 128;
 static u8 candleTarget = 132;
@@ -466,63 +469,36 @@ static void effect_apply(void)
 
 	case EFFECT_MODE_FIRE:
 	{
-		/* Fire2012 (Mark Kriegsman / FastLED), single-zone output: simulate
-		 * 24 virtual heat cells, use the hot bottom half for colour. */
-		if ((effectTickCnt & 1) == 0)
+		/* Lively single-zone fire in the spirit of the old HA lenta_ogon script:
+		 * every few ticks jump to a new red/orange colour and brightness instead
+		 * of averaging a 2D heat field (which looked static on a 1-colour strip). */
+		u16 interval = (u16)(12 - ((u16)speed * 8) / 255);
+		if (interval < 4) interval = 4;
+		if ((u16)(effectTickCnt - fireLastTick) >= interval || fireLastTick == 0)
 		{
-			u8 coolMax = (u8)((((20 + speed / 3) * 16) / EFFECT_FIRE_CELLS) + 2);
-			u8 i, k;
-			for (i = 0; i < EFFECT_FIRE_CELLS; i++)
+			static const u8 fireHueDeg[7] = {10, 14, 18, 22, 26, 30, 36};
+			static const u8 fireBri[7] = {110, 145, 175, 205, 235, 255, 130};
+			u8 idx = effectRand8() % 7;
+			u16 hueDeg = fireHueDeg[idx];
+			u8 bri = fireBri[effectRand8() % 7];
+			/* intensity raises chance of a yellow spark and a full-bright flash */
+			if (effectRand8() < g_zcl_effectParam / 6)
 			{
-				u8 cool = coolMax ? (u8)(effectRand8() % coolMax) : 0;
-				u8 minTemp = (i < 3) ? 16 : 0;
-				u8 t = (fireHeat[i] > cool) ? (u8)(fireHeat[i] - cool) : 0;
-				fireHeat[i] = (t < minTemp) ? minTemp : t;
+				hueDeg = 42 + (effectRand8() % 7);
+				bri = 255;
 			}
-			for (k = EFFECT_FIRE_CELLS - 1; k >= 2; k--)
+			if ((effectRand8() < (255 - g_zcl_effectParam) / 8))
 			{
-				fireHeat[k] = (u8)((fireHeat[k - 1] + 2 * fireHeat[k - 2]) / 3);
+				bri = bri / 2;
 			}
-			if (effectRand8() < g_zcl_effectParam)
-			{
-				u8 y = effectRand8() % 3;
-				u16 v = (u16)fireHeat[y] + 160 + (effectRand8() % 96);
-				fireHeat[y] = (v > 255) ? 255 : (u8)v;
-			}
+			fireLastTick = effectTickCnt;
+			effectHue = (u16)(((u32)hueDeg * 65535UL) / 360UL);
+			effectSat = 250;
+			fireLevel = (u8)(((u16)baseLevel * bri) / 255);
 		}
-		{
-			u16 sum = 0;
-			u8 i;
-			u8 heatVis;
-			for (i = 0; i < 12; i++)
-			{
-				sum += fireHeat[i];
-			}
-			heatVis = (u8)((sum * 8) / (12 * 10));
-			if (heatVis > 255) heatVis = 255;
-			/* Fire palette: deep red -> orange; yellow/white only on very hot peaks.
-			 * 0..85 dim red, 86..219 hue 0..22 deg (red/orange), 220..255 near white. */
-			if (heatVis < 86)
-			{
-				hue = 0;
-				sat = 254;
-			}
-			else if (heatVis < 220)
-			{
-				hue = (u16)(((u16)(heatVis - 86) * 4000) / 134);
-				sat = 254;
-			}
-			else
-			{
-				u8 bramp = (u8)(((u16)(heatVis - 220) * 255) / 35);
-				hue = 4000;
-				sat = (u8)(254 - ((u16)bramp * 254) / 255);
-			}
-			level = (u8)(((u16)baseLevel * (heatVis + 40)) / 295);
-			hue = (u16)(hue + effectHue * 0);
-			effectHue = hue;
-			effectSat = sat;
-		}
+		hue = effectHue;
+		sat = effectSat;
+		level = fireLevel;
 		break;
 	}
 
