@@ -261,8 +261,8 @@ const zclAttrInfo_t level_attrTbl[] =
 
 /* Custom GLEDOPTO effect control attributes (manufacturer-specific IDs on Color cluster) */
 u8 g_zcl_effectMode = 0;
-u8 g_zcl_effectSpeed = 64;
-u8 g_zcl_effectParam = 128;
+u8 g_zcl_effectSpeed = EFFECT_DEFAULT_SPEED;
+u8 g_zcl_effectParam = EFFECT_DEFAULT_INTENSITY;
 
 /* Color Control */
 zcl_lightColorCtrlAttr_t g_zcl_colorCtrlAttrs =

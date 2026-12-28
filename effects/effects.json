@@ -1,0 +1,17 @@
+{
+  "defaults": {
+    "speed": 64,
+    "intensity": 128
+  },
+  "effects": [
+    {"id": 2, "name": "rainbow", "primitive": "rainbow"},
+    {"id": 3, "name": "breathe", "primitive": "breathe"},
+    {"id": 4, "name": "fire", "primitive": "fire2012"},
+    {"id": 5, "name": "candle", "primitive": "candle"},
+    {"id": 6, "name": "police", "primitive": "police"},
+    {"id": 7, "name": "strobe", "primitive": "strobe"},
+    {"id": 8, "name": "party", "primitive": "party"},
+    {"id": 9, "name": "lightning", "primitive": "lightning"},
+    {"id": 10, "name": "music", "primitive": "external"}
+  ]
+}

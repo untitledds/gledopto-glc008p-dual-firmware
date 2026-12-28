@@ -51,9 +51,16 @@ This project is a fork of that base with the following changes:
   brightness target/fade state machine, WLED-style multi-flash lightning with
   cool white/blue tint, slower default speed (64), speed and intensity
   (`0xE002`) attributes exposed as HA number entities;
-- firmware version bumped to `0x48013001`, OTA manufacturer `0x124F`, image type `0x1419`.
+- firmware version bumped to `0x49013001`, OTA manufacturer `0x124F`, image type `0x1419`.
 
 ## Build
+
+Effects are defined in `effects/effects.json`; `tools/gen_effects.py` is run by
+CMake (and by CI before the build) and generates `src/generated_effects.c/.h`
+(firmware effect ids, defaults and metadata) as well as
+`ha/custom_quirks/gledopto_dual.py` from the quirk template. No JSON parsing
+happens on the MCU. New presets/ids are added by editing the JSON and
+rebuilding the firmware in CI.
 
 Requirements:
 
@@ -90,7 +97,7 @@ The OTA image is written to `build/src/124f-1419-41013001-glc002.zigbee`.
 
 3. Restart Home Assistant Core.
 4. Open the device's firmware update entity, wait until `latest_version` is
-   `0x48013001`, and install the update. Wait for the device to reboot.
+   `0x49013001`, and install the update. Wait for the device to reboot.
 5. Re-interview the device in ZHA (Device → Re-interview) so endpoint `0x0C`
    and its white light entity appear.
 
@@ -111,7 +118,7 @@ channels with the same duty.
 
 ## Built-in effects
 
-Flash the `0x48013001` image, install the custom quirk and restart Home Assistant:
+Flash the `0x49013001` image, install the custom quirk and restart Home Assistant:
 
 ```bash
 mkdir -p /config/custom_quirks

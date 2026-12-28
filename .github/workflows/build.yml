@@ -26,6 +26,9 @@ jobs:
     - name: Get SDK
       run: git clone https://github.com/devbis/tl_zigbee_sdk.git -b 3.6.8.6 --depth 1 ${{ env.SDK_DIR }}
 
+    - name: Generate effects from JSON
+      run: python3 tools/gen_effects.py
+
     - name: Build
       id: build
       run: |

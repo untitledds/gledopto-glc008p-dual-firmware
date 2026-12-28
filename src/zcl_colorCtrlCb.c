@@ -363,15 +363,15 @@ static void sampleLight_colorLoopTimerStop(void)
  * Speed attribute 0xE001: 1..255.
  */
 #define EFFECT_MODE_OFF       0
-#define EFFECT_MODE_RAINBOW   2
-#define EFFECT_MODE_BREATHE   3
-#define EFFECT_MODE_FIRE      4
-#define EFFECT_MODE_CANDLE    5
-#define EFFECT_MODE_POLICE    6
-#define EFFECT_MODE_STROBE    7
-#define EFFECT_MODE_PARTY     8
-#define EFFECT_MODE_LIGHTNING 9
-#define EFFECT_MODE_MUSIC     10
+#define EFFECT_MODE_RAINBOW   EFFECT_ID_RAINBOW
+#define EFFECT_MODE_BREATHE   EFFECT_ID_BREATHE
+#define EFFECT_MODE_FIRE      EFFECT_ID_FIRE
+#define EFFECT_MODE_CANDLE    EFFECT_ID_CANDLE
+#define EFFECT_MODE_POLICE    EFFECT_ID_POLICE
+#define EFFECT_MODE_STROBE    EFFECT_ID_STROBE
+#define EFFECT_MODE_PARTY     EFFECT_ID_PARTY
+#define EFFECT_MODE_LIGHTNING EFFECT_ID_LIGHTNING
+#define EFFECT_MODE_MUSIC     EFFECT_ID_MUSIC
 
 static ev_timer_event_t *effectTimerEvt = NULL;
 static u8 effectMode = 0;
@@ -711,6 +711,12 @@ void sampleLight_effectAttrWritten(void)
 {
 	zcl_lightColorCtrlAttr_t *pColor = zcl_colorAttrGet();
 	u8 mode = g_zcl_effectMode;
+
+	if (mode != EFFECT_MODE_OFF && !effect_meta_valid(mode))
+	{
+		g_zcl_effectMode = EFFECT_MODE_OFF;
+		mode = EFFECT_MODE_OFF;
+	}
 
 	if (mode == effectMode)
 	{

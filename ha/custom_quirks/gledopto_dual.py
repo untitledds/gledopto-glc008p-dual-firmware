@@ -28,6 +28,7 @@ MANUFACTURER_CODE: Final = 0x124F
 EFFECT_OFF: Final = "off"
 EFFECT_COLORLOOP: Final = "colorloop"
 
+# Generated from effects/effects.json by tools/gen_effects.py
 EFFECTS: Final = {
     2: "rainbow",
     3: "breathe",

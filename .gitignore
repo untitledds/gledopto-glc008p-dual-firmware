@@ -1,9 +1,0 @@
-build/
-*.bin
-*.elf
-*.zigbee
-*.map
-*.o
-*.obj
-.cache/
-__pycache__/

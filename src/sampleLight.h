@@ -190,6 +190,8 @@ typedef struct
 	u16 lastMireds;
 } zcl_nv_colorCtrl_t;
 
+#include "generated_effects.h"
+
 /**********************************************************************
  * GLOBAL VARIABLES
  */
