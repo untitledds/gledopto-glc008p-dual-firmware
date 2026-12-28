@@ -500,24 +500,22 @@ static void effect_apply(void)
 			}
 			heatVis = (u8)((sum * 8) / (12 * 10));
 			if (heatVis > 255) heatVis = 255;
-			/* Fire palette mapping: mostly deep red/orange, yellow only on hot peaks.
-			 * 0..85 dim red, 86..179 red -> orange/yellow (hue 0..45 deg),
-			 * 180..255 yellow -> white. */
+			/* Fire palette: deep red -> orange; yellow/white only on very hot peaks.
+			 * 0..85 dim red, 86..219 hue 0..22 deg (red/orange), 220..255 near white. */
 			if (heatVis < 86)
 			{
 				hue = 0;
 				sat = 254;
 			}
-			else if (heatVis < 180)
+			else if (heatVis < 220)
 			{
-				u16 ramp = (u16)((heatVis - 86) * 255) / 94;
-				hue = (u16)(((u32)ramp * 8192) / 255);
+				hue = (u16)(((u16)(heatVis - 86) * 4000) / 134);
 				sat = 254;
 			}
 			else
 			{
-				u8 bramp = (u8)(((u16)(heatVis - 180) * 255) / 75);
-				hue = 8192;
+				u8 bramp = (u8)(((u16)(heatVis - 220) * 255) / 35);
+				hue = 4000;
 				sat = (u8)(254 - ((u16)bramp * 254) / 255);
 			}
 			level = (u8)(((u16)baseLevel * (heatVis + 40)) / 295);

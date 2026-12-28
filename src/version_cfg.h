@@ -39,7 +39,7 @@
 #define CHIP_TYPE TLSR_9518
 #endif
 
-#define APP_RELEASE 0x49   // JSON->C generated effect metadata at build time
+#define APP_RELEASE 0x4A   // fire palette deep red/orange
 #define APP_BUILD 0x01	   // app build 01
 #define STACK_RELEASE 0x30 // stack release 3.0
 #define STACK_BUILD 0x01   // stack build 01
