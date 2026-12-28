@@ -395,6 +395,25 @@ static u8 effectTargetLevel = 255;
 static u8 effectFlashLeft = 0;
 static u16 effectGap = 0;
 
+/* WLED/FastLED-inspired fire (Fire2012) single-zone simulation */
+#define EFFECT_FIRE_CELLS 24
+static u8 fireHeat[EFFECT_FIRE_CELLS];
+/* WLED-style candle brightness state */
+static u8 candleS = 128;
+static u8 candleTarget = 132;
+static u8 candleStep = 1;
+static u8 candleInit = 0;
+/* WLED-style lightning strike state */
+static u8 ltgOn = 0;
+static u8 ltgFlashes = 0;
+static u16 ltgGap = 0;
+
+static u8 effectRand8(void)
+{
+	effectRng = effectRng * 1664525UL + 1013904223UL;
+	return (u8)(effectRng >> 24);
+}
+
 static s32 sampleLight_effectTimerEvtCb(void *arg);
 
 static void effect_apply(void)
@@ -421,52 +440,144 @@ static void effect_apply(void)
 	switch (effectMode)
 	{
 	case EFFECT_MODE_RAINBOW:
-		effectHue = (u16)(effectHue + 96 + speed * 2);
+	{
+		u32 step = 40 + ((u32)speed * speed) / 32;
+		if (step > 1000)
+		{
+			step = 1000;
+		}
+		effectHue = (u16)(effectHue + step);
 		hue = effectHue;
-		sat = 254;
+		sat = (g_zcl_effectParam < 128) ? (u8)(((u16)g_zcl_effectParam * 254) / 128) : 254;
 		level = baseLevel;
 		break;
+	}
 
 	case EFFECT_MODE_BREATHE:
 	{
 		u16 tri;
-		effectPhase = (u16)(effectPhase + 64 + speed * 3);
+		effectPhase = (u16)(effectPhase + 32 + speed * 2);
 		tri = (effectPhase < 32768) ? (u16)(effectPhase * 2) : (u16)((65535 - effectPhase) * 2);
 		hue = effectHue;
 		sat = effectSat;
-		level = (u8)(((u16)baseLevel * tri) / 65535);
+		level = (u8)(((u16)baseLevel * (20 + (235 * tri) / 65535)) / 255);
 		break;
 	}
 
 	case EFFECT_MODE_FIRE:
-		if ((effectTickCnt & 1) == 0 || effectTargetLevel == 0)
+	{
+		/* Fire2012 (Mark Kriegsman / FastLED), single-zone output: simulate
+		 * 24 virtual heat cells, use the hot bottom half for colour. */
+		if ((effectTickCnt & 1) == 0)
 		{
-			effectTargetHue = (u16)(1200 + (r % 2800));
-			effectTargetSat = (u8)(210 + ((r >> 5) % 45));
-			effectTargetLevel = (u8)(150 + ((r >> 3) % 105));
+			u8 coolMax = (u8)((((20 + speed / 3) * 16) / EFFECT_FIRE_CELLS) + 2);
+			u8 i, k;
+			for (i = 0; i < EFFECT_FIRE_CELLS; i++)
+			{
+				u8 cool = coolMax ? (u8)(effectRand8() % coolMax) : 0;
+				u8 minTemp = (i < 3) ? 16 : 0;
+				u8 t = (fireHeat[i] > cool) ? (u8)(fireHeat[i] - cool) : 0;
+				fireHeat[i] = (t < minTemp) ? minTemp : t;
+			}
+			for (k = EFFECT_FIRE_CELLS - 1; k >= 2; k--)
+			{
+				fireHeat[k] = (u8)((fireHeat[k - 1] + 2 * fireHeat[k - 2]) / 3);
+			}
+			if (effectRand8() < g_zcl_effectParam)
+			{
+				u8 y = effectRand8() % 3;
+				u16 v = (u16)fireHeat[y] + 160 + (effectRand8() % 96);
+				fireHeat[y] = (v > 255) ? 255 : (u8)v;
+			}
 		}
-		effectHue = (u16)((s32)effectHue + ((s32)effectTargetHue - (s32)effectHue) / 3);
-		effectSat = (u8)((s32)effectSat + ((s32)effectTargetSat - (s32)effectSat) / 3);
-		effectLevel = (u8)((s32)effectLevel + ((s32)effectTargetLevel - (s32)effectLevel) / 2);
-		hue = effectHue;
-		sat = effectSat;
-		level = (u8)(((u16)baseLevel * effectLevel) / 255);
+		{
+			u16 sum = 0;
+			u8 i;
+			u8 heatVis;
+			for (i = 0; i < 12; i++)
+			{
+				sum += fireHeat[i];
+			}
+			heatVis = (u8)((sum * 11) / (12 * 10));
+			if (heatVis > 255) heatVis = 255;
+			/* FastLED HeatColor-like mapping: red -> orange/yellow -> white */
+			if (heatVis < 86)
+			{
+				hue = 0;
+				sat = 254;
+			}
+			else if (heatVis < 171)
+			{
+				u16 ramp = (u16)(heatVis - 86) * 3;
+				hue = (u16)(((u32)ramp * 10922) / 255);
+				sat = 254;
+			}
+			else
+			{
+				u8 bramp = (u8)((heatVis - 171) * 3);
+				hue = 10922;
+				sat = (u8)(254 - ((u16)bramp * 254) / 255);
+			}
+			level = (u8)(((u16)baseLevel * (heatVis + 40)) / 295);
+			hue = (u16)(hue + effectHue * 0);
+			effectHue = hue;
+			effectSat = sat;
+		}
 		break;
+	}
 
 	case EFFECT_MODE_CANDLE:
-		if ((effectTickCnt & 3) == 0)
+	{
+		/* WLED candle: brightness target changes with fade steps; warm colour. */
+		u8 newTarget = 0;
+		u8 speedFactor = 4;
+		if (!candleInit)
 		{
-			effectTargetHue = (u16)(1500 + (r % 800));
-			effectTargetSat = (u8)(150 + ((r >> 5) % 50));
-			effectTargetLevel = (u8)(190 + ((r >> 3) % 65));
+			candleS = 128;
+			candleTarget = 132 + (effectRand8() % 4);
+			candleStep = 1;
+			candleInit = 1;
 		}
-		effectHue = (u16)((s32)effectHue + ((s32)effectTargetHue - (s32)effectHue) / 6);
-		effectSat = (u8)((s32)effectSat + ((s32)effectTargetSat - (s32)effectSat) / 6);
-		effectLevel = (u8)((s32)effectLevel + ((s32)effectTargetLevel - (s32)effectLevel) / 4);
-		hue = effectHue;
-		sat = effectSat;
-		level = (u8)(((u16)baseLevel * effectLevel) / 255);
+		if (candleTarget > candleS)
+		{
+			candleS = (u8)(candleS + candleStep);
+			if (candleS >= candleTarget) newTarget = 1;
+		}
+		else
+		{
+			candleS = (candleS > candleStep) ? (u8)(candleS - candleStep) : 0;
+			if (candleS <= candleTarget) newTarget = 1;
+		}
+		if (newTarget)
+		{
+			u16 valrange = 64 + ((u16)g_zcl_effectParam * 3) / 4;
+			u16 rndval = valrange >> 1;
+			u16 target;
+			if (rndval == 0) rndval = 1;
+			target = (effectRand8() % rndval) + (effectRand8() % rndval);
+			if (target < (rndval >> 1))
+			{
+				target = (rndval >> 1) + (effectRand8() % rndval);
+			}
+			target += (255 - valrange);
+			if (target > 255) target = 255;
+			{
+				u16 dif = (target > candleS) ? (target - candleS) : (candleS - target);
+				if (speed > 200) speedFactor = 1;
+				else if (speed > 99) speedFactor = 2;
+				else if (speed > 49) speedFactor = 3;
+				candleStep = (u8)(dif >> speedFactor);
+				if (candleStep == 0) candleStep = 1;
+			}
+			candleTarget = (u8)target;
+		}
+		hue = (u16)(900 + (u16)candleS * 10);
+		sat = 160;
+		level = (u8)(((u16)baseLevel * candleS) / 255);
+		effectHue = hue;
+		effectSat = sat;
 		break;
+	}
 
 	case EFFECT_MODE_POLICE:
 	{
@@ -496,7 +607,7 @@ static void effect_apply(void)
 
 	case EFFECT_MODE_PARTY:
 	{
-		u16 period = (u16)(2 + ((255 - speed) * 10) / 255);
+		u16 period = (u16)(4 + ((255 - speed) * 16) / 255);
 		if ((effectTickCnt % period) == 0)
 		{
 			effectTargetHue = r;
@@ -509,35 +620,55 @@ static void effect_apply(void)
 	}
 
 	case EFFECT_MODE_LIGHTNING:
-		hue = 0;
-		sat = 0;
-		if (effectFlashLeft > 0)
+	{
+		u16 maxGap;
+		u8 maxFlashes;
+		hue = 43690; /* cool white/blue tint */
+		sat = 24;
+		if (ltgOn > 0)
 		{
-			effectFlashLeft--;
+			ltgOn--;
 			level = baseLevel;
-		}
-		else
-		{
-			if (effectGap > 0)
+			if (ltgOn == 0 && ltgFlashes == 0)
 			{
-				effectGap--;
+				ltgGap = (u16)(20 + (effectRand8() % (30 + (255 - speed))));
 			}
-			if (effectGap == 0 && ((r % 100) < 12))
+		}
+		else if (ltgFlashes > 0)
+		{
+			if (ltgGap > 0)
 			{
-				effectFlashLeft = (u8)(1 + (r % 3));
-				effectGap = (u16)(15 + ((r >> 4) % 70));
-				level = baseLevel;
+				ltgGap--;
+				level = 0;
 			}
 			else
 			{
-				if (effectGap == 0)
-				{
-					effectGap = 1;
-				}
-				level = 0;
+				ltgOn = (u8)(1 + (effectRand8() % 2));
+				ltgFlashes--;
+				ltgGap = (u16)(2 + (effectRand8() % 4));
+				level = baseLevel;
 			}
 		}
+		else
+		{
+			level = 0;
+			if (ltgGap > 0)
+			{
+				ltgGap--;
+			}
+			if (ltgGap == 0)
+			{
+				maxFlashes = (u8)(2 + ((u16)g_zcl_effectParam * 5) / 255);
+				ltgFlashes = (u8)(2 + (effectRand8() % maxFlashes));
+				ltgOn = (u8)(1 + (effectRand8() % 2));
+				ltgFlashes--;
+				ltgGap = (u16)(2 + (effectRand8() % 4));
+				level = baseLevel;
+			}
+		}
+		(void)maxGap;
 		break;
+	}
 
 	default:
 		return;
@@ -658,6 +789,14 @@ void sampleLight_effectAttrWritten(void)
 		effectTargetSat = effectSat;
 		effectLevel = 255;
 		effectTargetLevel = 0;
+		memset(fireHeat, 0, sizeof(fireHeat));
+		candleS = 128;
+		candleTarget = 132;
+		candleStep = 1;
+		candleInit = 0;
+		ltgOn = 0;
+		ltgFlashes = 0;
+		ltgGap = 0;
 	}
 
 	effectMode = mode;

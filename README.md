@@ -45,7 +45,12 @@ This project is a fork of that base with the following changes:
 - bundled ZHA custom quirk (`ha/custom_quirks/gledopto_dual.py`) that exposes all
   effects in the light's `effect_list` plus an "Effect speed" number entity;
 - `tools/music_reactive.py` external audio-reactive driver (see below);
-- firmware version bumped to `0x45013001`, OTA manufacturer `0x124F`, image type `0x1419`.
+- effects tuned to WLED / FastLED algorithms: Fire2012 heat-cell simulation
+  (24 virtual cells, FastLED HeatColor red->orange->yellow->white palette),
+  WLED-style candle brightness target/fade state machine, WLED-style multi-flash
+  lightning with cool white/blue tint, slower default speed (64), speed and
+  intensity (`0xE002`) attributes exposed as HA number entities;
+- firmware version bumped to `0x47013001`, OTA manufacturer `0x124F`, image type `0x1419`.
 
 ## Build
 
@@ -84,7 +89,7 @@ The OTA image is written to `build/src/124f-1419-41013001-glc002.zigbee`.
 
 3. Restart Home Assistant Core.
 4. Open the device's firmware update entity, wait until `latest_version` is
-   `0x45013001`, and install the update. Wait for the device to reboot.
+   `0x47013001`, and install the update. Wait for the device to reboot.
 5. Re-interview the device in ZHA (Device → Re-interview) so endpoint `0x0C`
    and its white light entity appear.
 
@@ -105,7 +110,7 @@ channels with the same duty.
 
 ## Built-in effects
 
-Flash the `0x45013001` image, install the custom quirk and restart Home Assistant:
+Flash the `0x47013001` image, install the custom quirk and restart Home Assistant:
 
 ```bash
 mkdir -p /config/custom_quirks
@@ -125,7 +130,9 @@ After ZHA restart the RGB light `effect_list` contains:
 Effects run on the controller itself (20 ms tick), independent of Home Assistant.
 The `music` effect is an external-control mode: the controller stops its internal
 animation and expects fast colour/brightness commands (standard `light.turn_on` calls).
-`Effect speed` is exposed as a number entity (`1..255`).
+Two number entities are exposed: `Effect speed` (`0xE001`, `1..255`, default 64 — slower
+than earlier releases) and `Effect intensity` (`0xE002`, `0..255`, default 128 — flicker
+depth for fire/candle and lightning frequency).
 
 The white endpoint is independent and is not affected by RGB effects.
 
@@ -187,6 +194,9 @@ you only need white bias lighting.
   original by MartB, based on the Telink Zigbee SDK example.
 - Telink Zigbee SDK 3.6.8.6 and the TC32 toolchain (Apache-2.0 / Telink SDK terms).
 - Protocol observations from the Zigbee2MQTT / ZHA community.
+- Effect algorithms inspired by WLED `FX.cpp` (Fire 2012, Candle, Lightning,
+  Breathe, Rainbow, Strobe) and FastLED `Fire2012` by Mark Kriegsman
+  (https://github.com/wled/WLED, https://github.com/FastLED/FastLED).
 
 ## License
 

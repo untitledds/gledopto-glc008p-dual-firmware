@@ -163,5 +163,15 @@ class GledoptoDualLight(Light):
         translation_key="effect_speed",
         fallback_name="Effect speed",
     )
+    .number(
+        attribute_name=GledoptoDualColorCluster.AttributeDefs.effect_param.name,
+        cluster_id=Color.cluster_id,
+        endpoint_id=ENDPOINT_ID,
+        min_value=0,
+        max_value=255,
+        step=1,
+        translation_key="effect_intensity",
+        fallback_name="Effect intensity",
+    )
     .add_to_registry()
 )
