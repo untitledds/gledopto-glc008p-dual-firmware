@@ -403,6 +403,7 @@ static u8 fireHeat[EFFECT_FIRE_CELLS];
 static u16 fireLastTick = 0;
 static u8 fireLevel = 255;
 static u8 fireVis = 0;
+static u8 fireVisSm = 0;
 /* WLED-style candle brightness state */
 static u8 candleS = 128;
 static u8 candleTarget = 132;
@@ -510,26 +511,28 @@ static void effect_apply(void)
 	{
 		/* Fire2012 heat simulation collapsed to one zone, mapped through the WLED
 		 * lava/Fire palette (deep red -> red -> orange -> amber -> yellow -> white).
-		 * Simulation runs every ~100 ms at default speed (was 40 ms and too fast). */
+		 * Heat target updates every ~100 ms at default speed, but the visible
+		 * palette position is smoothed every 20 ms tick so colours flow instead of
+		 * jumping in square steps. */
+		static const struct { u8 idx; u16 hue; u8 sat; u8 val; } firePal[] = {
+			{  0,     0, 254,   0 }, /* black */
+			{ 46,     0, 254,  77 }, /* dark red 77,0,0 */
+			{ 96,     0, 254, 177 }, /* red 177,0,0 */
+			{108,  1694, 242, 196 }, /* 196,38,9 */
+			{119,  3176, 232, 215 }, /* 215,76,19 */
+			{146,  4560, 223, 235 }, /* 235,115,29 */
+			{174,  5716, 213, 255 }, /* 255,153,41 */
+			{188,  6992, 213, 255 }, /* 255,178,41 */
+			{202,  8319, 213, 255 }, /* 255,204,41 */
+			{218,  9647, 213, 255 }, /* 255,230,41 */
+			{234, 10922, 213, 255 }, /* 255,255,41 */
+			{244, 10922, 112, 255 }, /* 255,255,143 */
+			{255, 10922,   0, 255 }, /* white */
+		};
 		u16 stepEvery = (u16)(6 - ((u16)speed * 4) / 255);
 		if (stepEvery < 2) stepEvery = 2;
 		if (fireLastTick == 0 || (u16)(effectTickCnt - fireLastTick) >= stepEvery)
 		{
-			static const struct { u8 idx; u16 hue; u8 sat; u8 val; } firePal[] = {
-				{  0,     0, 254,   0 }, /* black */
-				{ 46,     0, 254,  77 }, /* dark red 77,0,0 */
-				{ 96,     0, 254, 177 }, /* red 177,0,0 */
-				{108,  1694, 242, 196 }, /* 196,38,9 */
-				{119,  3176, 232, 215 }, /* 215,76,19 */
-				{146,  4560, 223, 235 }, /* 235,115,29 */
-				{174,  5716, 213, 255 }, /* 255,153,41 */
-				{188,  6992, 213, 255 }, /* 255,178,41 */
-				{202,  8319, 213, 255 }, /* 255,204,41 */
-				{218,  9647, 213, 255 }, /* 255,230,41 */
-				{234, 10922, 213, 255 }, /* 255,255,41 */
-				{244, 10922, 112, 255 }, /* 255,255,143 */
-				{255, 10922,   0, 255 }, /* white */
-			};
 			u8 coolMax = (u8)((((20 + speed / 3) * 16) / EFFECT_FIRE_CELLS) + 2);
 			u8 i, k;
 			u16 sum = 0;
@@ -556,32 +559,40 @@ static void effect_apply(void)
 			}
 			fireVis = (u8)((sum * 10) / 120);
 			if (fireVis > 255) fireVis = 255;
-			/* intensity: occasional yellow/white spark flash */
-			if (effectRand8() < g_zcl_effectParam / 8)
+			/* intensity: occasional warm spark flare (smoothed below) */
+			if (effectRand8() < g_zcl_effectParam / 10)
 			{
-				fireVis = (u8)(205 + (effectRand8() % 35));
-			}
-			{
-				u8 seg = 1;
-				u16 h, sat, val;
-				while (seg < 12 && firePal[seg].idx < fireVis)
-				{
-					seg++;
-				}
-				{
-					u16 i0 = firePal[seg - 1].idx;
-					u16 i1 = firePal[seg].idx;
-					u16 d = (i1 > i0) ? (i1 - i0) : 1;
-					u16 f = (fireVis > i0) ? (fireVis - i0) : 0;
-					h = firePal[seg - 1].hue + (u16)(((s32)firePal[seg].hue - firePal[seg - 1].hue) * (s32)f / (s32)d);
-					sat = firePal[seg - 1].sat + (u16)(((s32)firePal[seg].sat - firePal[seg - 1].sat) * (s32)f / (s32)d);
-					val = firePal[seg - 1].val + (u16)(((s32)firePal[seg].val - firePal[seg - 1].val) * (s32)f / (s32)d);
-				}
-				effectHue = h;
-				effectSat = (u8)sat;
-				fireLevel = (u8)(((u16)baseLevel * val) / 255);
+				fireVis = (u8)(200 + (effectRand8() % 40));
 			}
 			fireLastTick = effectTickCnt;
+		}
+		/* 20 ms exponential smoothing toward the target heat -> flowing colour */
+		{
+			s16 diff = (s16)fireVis - (s16)fireVisSm;
+			fireVisSm = (u8)((s16)fireVisSm + diff / 3);
+			if (diff > 0 && fireVisSm < fireVis && diff < 3) fireVisSm = fireVis;
+			if (diff < 0 && fireVisSm > fireVis && diff > -3) fireVisSm = fireVis;
+		}
+		{
+			u8 seg = 1;
+			u16 h, sat, val;
+			u16 vis = fireVisSm;
+			while (seg < 12 && firePal[seg].idx < vis)
+			{
+				seg++;
+			}
+			{
+				u16 i0 = firePal[seg - 1].idx;
+				u16 i1 = firePal[seg].idx;
+				u16 d = (i1 > i0) ? (i1 - i0) : 1;
+				u16 f = (vis > i0) ? (vis - i0) : 0;
+				h = firePal[seg - 1].hue + (u16)(((s32)firePal[seg].hue - firePal[seg - 1].hue) * (s32)f / (s32)d);
+				sat = firePal[seg - 1].sat + (u16)(((s32)firePal[seg].sat - firePal[seg - 1].sat) * (s32)f / (s32)d);
+				val = firePal[seg - 1].val + (u16)(((s32)firePal[seg].val - firePal[seg - 1].val) * (s32)f / (s32)d);
+			}
+			effectHue = h;
+			effectSat = (u8)sat;
+			fireLevel = (u8)(((u16)baseLevel * val) / 255);
 		}
 		hue = effectHue;
 		sat = effectSat;
@@ -873,6 +884,8 @@ void sampleLight_effectAttrWritten(void)
 		effectLevel = 255;
 		effectTargetLevel = 0;
 		memset(fireHeat, 0, sizeof(fireHeat));
+		fireVis = 0;
+		fireVisSm = 0;
 		candleS = 128;
 		candleTarget = 132;
 		candleStep = 1;
