@@ -14,6 +14,7 @@
 #define EFFECT_ID_PARTY 8
 #define EFFECT_ID_LIGHTNING 9
 #define EFFECT_ID_MUSIC 10
+#define EFFECT_ID_PLAVNO 11
 
 typedef struct {
 	u8 id;

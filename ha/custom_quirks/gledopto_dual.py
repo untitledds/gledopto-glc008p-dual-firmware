@@ -39,6 +39,7 @@ EFFECTS: Final = {
     8: "party",
     9: "lightning",
     10: "music",
+    11: "plavno",
 }
 CUSTOM_EFFECT_NAMES: Final = tuple(EFFECTS.values()) + ("tv",)
 CUSTOM_EFFECT_VALUES: Final = {name: value for value, name in EFFECTS.items()}

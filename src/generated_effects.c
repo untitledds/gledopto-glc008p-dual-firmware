@@ -11,6 +11,7 @@ const effect_meta_t g_effect_meta[] = {
 	{8, 7, 64, 128}, /* party */
 	{9, 8, 64, 128}, /* lightning */
 	{10, 9, 64, 128}, /* music */
+	{11, 10, 64, 128}, /* plavno */
 };
 const u8 g_effect_meta_count = sizeof(g_effect_meta) / sizeof(g_effect_meta[0]);
 

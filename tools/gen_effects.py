@@ -26,6 +26,7 @@ PRIMITIVES = {
     "party": 7,
     "lightning": 8,
     "external": 9,
+    "plavno": 10,
 }
 
 

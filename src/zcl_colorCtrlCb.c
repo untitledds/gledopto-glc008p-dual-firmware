@@ -372,6 +372,7 @@ static void sampleLight_colorLoopTimerStop(void)
 #define EFFECT_MODE_PARTY     EFFECT_ID_PARTY
 #define EFFECT_MODE_LIGHTNING EFFECT_ID_LIGHTNING
 #define EFFECT_MODE_MUSIC     EFFECT_ID_MUSIC
+#define EFFECT_MODE_PLAVNO    EFFECT_ID_PLAVNO
 
 static ev_timer_event_t *effectTimerEvt = NULL;
 static u8 effectMode = 0;
@@ -401,6 +402,7 @@ static u8 fireHeat[EFFECT_FIRE_CELLS];
 /* Old-HA-script-style lively fire: fast random colour/brightness jumps */
 static u16 fireLastTick = 0;
 static u8 fireLevel = 255;
+static u8 fireVis = 0;
 /* WLED-style candle brightness state */
 static u8 candleS = 128;
 static u8 candleTarget = 132;
@@ -418,6 +420,32 @@ static u8 effectRand8(void)
 }
 
 static s32 sampleLight_effectTimerEvtCb(void *arg);
+
+static void sampleLight_xyToHueSat(u16 xI, u16 yI, u16 *outHue, u8 *outSat)
+{
+	float x = xI / 65536.0f;
+	float y = yI / 65536.0f;
+	float z = 1.0f - x - y;
+	float Y = 1.0f;
+	float X = (y > 0.0001f) ? (x * Y) / y : 0.0f;
+	float Z = (y > 0.0001f) ? (z * Y) / y : 0.0f;
+	float r = max2(X * 3.2404542f + Y * -1.5371385f + Z * -0.4985314f, 0.0f);
+	float g = max2(X * -0.9692660f + Y * 1.8760108f + Z * 0.0415560f, 0.0f);
+	float b = max2(X * 0.0556434f + Y * -0.2040259f + Z * 1.0572252f, 0.0f);
+	float mx = max3(r, g, b);
+	float mn = min3(r, g, b);
+	float d = mx - mn;
+	float h = 0.0f;
+	if (d > 0.0001f)
+	{
+		if (mx == r) h = 60.0f * ((g - b) / d);
+		else if (mx == g) h = 60.0f * ((b - r) / d + 2.0f);
+		else h = 60.0f * ((r - g) / d + 4.0f);
+		if (h < 0.0f) h += 360.0f;
+	}
+	*outHue = (u16)((h / 360.0f) * 65535.0f);
+	*outSat = (u8)(((mx > 0.0001f) ? ((d / mx) * 254.0f) : 0.0f));
+}
 
 static void effect_apply(void)
 {
@@ -444,7 +472,7 @@ static void effect_apply(void)
 	{
 	case EFFECT_MODE_RAINBOW:
 	{
-		u32 step = 40 + ((u32)speed * speed) / 32;
+		u32 step = 16 + ((u32)speed * speed) / 40;
 		if (step > 1000)
 		{
 			step = 1000;
@@ -459,42 +487,101 @@ static void effect_apply(void)
 	case EFFECT_MODE_BREATHE:
 	{
 		u16 tri;
-		effectPhase = (u16)(effectPhase + 32 + speed * 2);
+		effectPhase = (u16)(effectPhase + 8 + speed * 2);
 		tri = (effectPhase < 32768) ? (u16)(effectPhase * 2) : (u16)((65535 - effectPhase) * 2);
 		hue = effectHue;
 		sat = effectSat;
-		level = (u8)(((u16)baseLevel * (20 + (235 * tri) / 65535)) / 255);
+		level = (u8)(((u16)baseLevel * (55 + (195 * tri) / 65535)) / 255);
+		break;
+	}
+
+	case EFFECT_MODE_PLAVNO:
+	{
+		/* Old HA lenta_plavno: slow pastel hue rotation (~48 s circle), 70% sat. */
+		u32 step = 8 + ((u32)speed * 3) / 10;
+		effectHue = (u16)(effectHue + step);
+		hue = effectHue;
+		sat = 178;
+		level = (u8)(((u16)baseLevel * 180) / 255);
 		break;
 	}
 
 	case EFFECT_MODE_FIRE:
 	{
-		/* Lively single-zone fire in the spirit of the old HA lenta_ogon script:
-		 * every few ticks jump to a new red/orange colour and brightness instead
-		 * of averaging a 2D heat field (which looked static on a 1-colour strip). */
-		u16 interval = (u16)(12 - ((u16)speed * 8) / 255);
-		if (interval < 4) interval = 4;
-		if ((u16)(effectTickCnt - fireLastTick) >= interval || fireLastTick == 0)
+		/* Fire2012 heat simulation collapsed to one zone, mapped through the WLED
+		 * lava/Fire palette (deep red -> red -> orange -> amber -> yellow -> white).
+		 * Simulation runs every ~100 ms at default speed (was 40 ms and too fast). */
+		u16 stepEvery = (u16)(6 - ((u16)speed * 4) / 255);
+		if (stepEvery < 2) stepEvery = 2;
+		if (fireLastTick == 0 || (u16)(effectTickCnt - fireLastTick) >= stepEvery)
 		{
-			static const u8 fireHueDeg[7] = {10, 14, 18, 22, 26, 30, 36};
-			static const u8 fireBri[7] = {110, 145, 175, 205, 235, 255, 130};
-			u8 idx = effectRand8() % 7;
-			u16 hueDeg = fireHueDeg[idx];
-			u8 bri = fireBri[effectRand8() % 7];
-			/* intensity raises chance of a yellow spark and a full-bright flash */
-			if (effectRand8() < g_zcl_effectParam / 6)
+			static const struct { u8 idx; u16 hue; u8 sat; u8 val; } firePal[] = {
+				{  0,     0, 254,   0 }, /* black */
+				{ 46,     0, 254,  77 }, /* dark red 77,0,0 */
+				{ 96,     0, 254, 177 }, /* red 177,0,0 */
+				{108,  1694, 242, 196 }, /* 196,38,9 */
+				{119,  3176, 232, 215 }, /* 215,76,19 */
+				{146,  4560, 223, 235 }, /* 235,115,29 */
+				{174,  5716, 213, 255 }, /* 255,153,41 */
+				{188,  6992, 213, 255 }, /* 255,178,41 */
+				{202,  8319, 213, 255 }, /* 255,204,41 */
+				{218,  9647, 213, 255 }, /* 255,230,41 */
+				{234, 10922, 213, 255 }, /* 255,255,41 */
+				{244, 10922, 112, 255 }, /* 255,255,143 */
+				{255, 10922,   0, 255 }, /* white */
+			};
+			u8 coolMax = (u8)((((20 + speed / 3) * 16) / EFFECT_FIRE_CELLS) + 2);
+			u8 i, k;
+			u16 sum = 0;
+			for (i = 0; i < EFFECT_FIRE_CELLS; i++)
 			{
-				hueDeg = 42 + (effectRand8() % 7);
-				bri = 255;
+				u8 cool = coolMax ? (u8)(effectRand8() % coolMax) : 0;
+				u8 minTemp = (i < 3) ? 16 : 0;
+				u8 t = (fireHeat[i] > cool) ? (u8)(fireHeat[i] - cool) : 0;
+				fireHeat[i] = (t < minTemp) ? minTemp : t;
 			}
-			if ((effectRand8() < (255 - g_zcl_effectParam) / 8))
+			for (k = EFFECT_FIRE_CELLS - 1; k >= 2; k--)
 			{
-				bri = bri / 2;
+				fireHeat[k] = (u8)((fireHeat[k - 1] + 2 * fireHeat[k - 2]) / 3);
+			}
+			if (effectRand8() < g_zcl_effectParam)
+			{
+				u8 y = effectRand8() % 3;
+				u16 v = (u16)fireHeat[y] + 160 + (effectRand8() % 96);
+				fireHeat[y] = (v > 255) ? 255 : (u8)v;
+			}
+			for (i = 0; i < 12; i++)
+			{
+				sum += fireHeat[i];
+			}
+			fireVis = (u8)((sum * 10) / 120);
+			if (fireVis > 255) fireVis = 255;
+			/* intensity: occasional yellow/white spark flash */
+			if (effectRand8() < g_zcl_effectParam / 8)
+			{
+				fireVis = (u8)(205 + (effectRand8() % 35));
+			}
+			{
+				u8 seg = 1;
+				u16 h, sat, val;
+				while (seg < 12 && firePal[seg].idx < fireVis)
+				{
+					seg++;
+				}
+				{
+					u16 i0 = firePal[seg - 1].idx;
+					u16 i1 = firePal[seg].idx;
+					u16 d = (i1 > i0) ? (i1 - i0) : 1;
+					u16 f = (fireVis > i0) ? (fireVis - i0) : 0;
+					h = firePal[seg - 1].hue + (u16)(((s32)firePal[seg].hue - firePal[seg - 1].hue) * (s32)f / (s32)d);
+					sat = firePal[seg - 1].sat + (u16)(((s32)firePal[seg].sat - firePal[seg - 1].sat) * (s32)f / (s32)d);
+					val = firePal[seg - 1].val + (u16)(((s32)firePal[seg].val - firePal[seg - 1].val) * (s32)f / (s32)d);
+				}
+				effectHue = h;
+				effectSat = (u8)sat;
+				fireLevel = (u8)(((u16)baseLevel * val) / 255);
 			}
 			fireLastTick = effectTickCnt;
-			effectHue = (u16)(((u32)hueDeg * 65535UL) / 360UL);
-			effectSat = 250;
-			fireLevel = (u8)(((u16)baseLevel * bri) / 255);
 		}
 		hue = effectHue;
 		sat = effectSat;
@@ -765,8 +852,22 @@ void sampleLight_effectAttrWritten(void)
 		effectFlashLeft = 0;
 		effectGap = 0;
 		effectRng = 0x12345678UL ^ ((u32)mode * 2654435761UL);
-		effectHue = pColor->enhancedCurrentHue;
-		effectSat = pColor->currentSaturation ? pColor->currentSaturation : 254;
+		if (pColor->colorMode == ZCL_COLOR_MODE_CURRENT_X_Y || pColor->enhancedColorMode == ZCL_COLOR_MODE_CURRENT_X_Y)
+		{
+			u16 startHue = 0;
+			u8 startSat = 254;
+			sampleLight_xyToHueSat(pColor->currentX, pColor->currentY, &startHue, &startSat);
+			effectHue = startHue;
+			effectSat = startSat ? startSat : 254;
+		}
+		else
+		{
+			if (pColor->colorMode == ZCL_ENHANCED_COLOR_MODE_CURRENT_HUE_SATURATION || pColor->enhancedColorMode == ZCL_ENHANCED_COLOR_MODE_CURRENT_HUE_SATURATION)
+				effectHue = pColor->enhancedCurrentHue;
+			else
+				effectHue = ((u16)pColor->currentHue) << 8;
+			effectSat = pColor->currentSaturation ? pColor->currentSaturation : 254;
+		}
 		effectTargetHue = effectHue;
 		effectTargetSat = effectSat;
 		effectLevel = 255;
