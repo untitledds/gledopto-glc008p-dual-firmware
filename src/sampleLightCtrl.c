@@ -360,7 +360,11 @@ void hwLight_colorUpdate_XY2RGB(u16 xI, u16 yI, u8 level)
 	// This does not locate the closest point in the gamma spectrum of the lamps. possible #todo
 	const float z = 1.f - x - y;
 
-	float Y = level / (float)ZCL_LEVEL_ATTR_MAX_LEVEL;
+	/* Normalise chromaticity to max=1, then scale by level. Keeping level
+	 * outside the normalisation is important: previously any colour whose
+	 * linear RGB exceeded 1.0 was clamped to full scale, so brightness above
+	 * ~20-30% did not change at all in XY mode. */
+	float Y = 1.0f;
 	float X = yI == 0 ? 0.0f : (x * Y) / y;
 	float Z = yI == 0 ? 0.0f : (z * Y) / y;
 	
@@ -374,13 +378,13 @@ void hwLight_colorUpdate_XY2RGB(u16 xI, u16 yI, u8 level)
 	 * smooth brightness transitions on the colour strip. */
 
 	float maxComponent = max3(r, g, b);
-	if (maxComponent > 1.0f) {
+	if (maxComponent > 0.0001f) {
 		r /= maxComponent;
 		g /= maxComponent;
 		b /= maxComponent;
 	}
 
-	hwLight_colorUpdate_RGB(round(r * 255), round(g * 255), round(b * 255));
+	hwLight_colorUpdate_RGB(round(r * level), round(g * level), round(b * level));
 }
 
 /*********************************************************************
