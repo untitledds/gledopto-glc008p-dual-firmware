@@ -55,21 +55,30 @@ def post_service(url: str, token: str, service: str, data: dict) -> None:
 
 
 def parse_screencap(data: bytes) -> tuple[int, int, bytes] | None:
-    """Parse Android raw screencap data (12-byte header + RGBA8888 pixels)."""
-    if len(data) < 12 + 16:
+    """Parse Android raw screencap data.
+
+    Some Android TV builds (e.g. MiTV) print log lines to stdout before the
+    raw header (width, height, format[, colorspace]) and possibly add a 4-byte
+    colorspace field.  Locate the header by matching the expected frame size.
+    """
+    if len(data) < 32:
         return None
-    for off in (12, 16):
-        if len(data) < off + 16:
+    candidates = [0] + list(range(12, min(len(data) - 16, 512)))
+    for off in candidates:
+        try:
+            w, h, fmt = struct.unpack_from("<III", data, off)
+        except struct.error:
+            break
+        if not (w and h and 16 <= w < 10000 and 16 <= h < 10000):
             continue
-        w, h, fmt = struct.unpack_from("<III", data, 0)
-        if not (w and h and w < 10000 and h < 10000):
+        if not (1 <= fmt <= 8):
             continue
         need = w * h * 4
-        if len(data) - off == need:
-            return w, h, data[off:]
-        # tolerate trailing padding / extra metadata
-        if 0 <= len(data) - off - need < 64:
-            return w, h, data[off:off + need]
+        remaining = len(data) - off
+        if remaining == 12 + need:
+            return w, h, data[off + 12:off + 12 + need]
+        if remaining == 16 + need:
+            return w, h, data[off + 16:off + 16 + need]
     return None
 
 
