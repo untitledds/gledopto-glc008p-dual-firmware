@@ -39,7 +39,7 @@
 #define CHIP_TYPE TLSR_9518
 #endif
 
-#define APP_RELEASE 0x4F   // fix XY brightness scaling (level was clamped)
+#define APP_RELEASE 0x50   // TV ambilight tools, no functional firmware changes
 #define APP_BUILD 0x01	   // app build 01
 #define STACK_RELEASE 0x30 // stack release 3.0
 #define STACK_BUILD 0x01   // stack build 01
