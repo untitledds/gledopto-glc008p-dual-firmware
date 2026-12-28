@@ -128,13 +128,20 @@ def stop_driver() -> None:
             os.kill(pid, signal.SIGINT)
         except Exception:
             pass
-    deadline = time.time() + 3.0
+    # reap the child promptly (zombie would otherwise keep os.kill(pid, 0) true)
+    if _proc is not None and _proc.poll() is None:
+        try:
+            _proc.wait(timeout=2.0)
+        except Exception:
+            pass
+    deadline = time.time() + 1.0
     while time.time() < deadline and pids:
         alive = set()
         for pid in pids:
             try:
                 os.kill(pid, 0)
-                alive.add(pid)
+                if pid != (_proc.pid if _proc is not None else None):
+                    alive.add(pid)
             except Exception:
                 pass
         pids = alive
