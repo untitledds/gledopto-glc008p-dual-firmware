@@ -219,3 +219,17 @@ you only need white bias lighting.
 
 The firmware source headers are licensed under the Apache License, Version 2.0.
 This project follows the upstream firmware licensing; use at your own risk.
+
+## TV ambilight (Incus container + MQTT)
+
+The TV ambilight driver can run inside an Incus container on the rock-3a host
+(`tv-ambilight`, Debian 12, LAN macvlan 192.168.89.35).  The container runs
+`/opt/tv-ambilight/agent.py` as `tv-ambilight.service`: it listens on MQTT
+`tv/ambilight/set` (ON/OFF), manages `tv_ambilight.py`, publishes
+`tv/ambilight/state` and MQTT discovery for `switch.tv_ambilight`.
+Broker: `192.168.89.31:1883`.  HA scripts `script.tv_ambilight_on` /
+`script.tv_ambilight_off` publish to the same topic, and the surface switch is
+`switch.tv_ambilight` (MQTT discovery, icon `mdi:television-ambient-light`).
+ADB keys from the admin host are copied to `/root/.android/adbkey` in the
+container so the MiTV authorisation is reused.
+
