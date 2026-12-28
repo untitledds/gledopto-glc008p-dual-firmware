@@ -31,7 +31,12 @@ This project is a fork of that base with the following changes:
 - colour-temperature attributes removed from EP11 so Home Assistant exposes only
   colour modes instead of a dead colour-temp slider;
 - ZCL `color_loop_set` implemented for the HA `colorloop` effect;
-- firmware version bumped to `0x41013001`, OTA manufacturer `0x124F`, image type `0x1419`.
+- stale reporting-table entries restored from NV are dropped on boot (fixes a ZCL
+  exception/reboot after upgrading from stock firmware with the old colour-temperature
+  reporting entries);
+- `MoveToLevelWithOnOff` turns the RGB light on correctly when ZHA turns it on via its
+  minimum-brightness step (`level=2`);
+- firmware version bumped to `0x42013001`, OTA manufacturer `0x124F`, image type `0x1419`.
 
 ## Build
 
@@ -70,7 +75,7 @@ The OTA image is written to `build/src/124f-1419-41013001-glc002.zigbee`.
 
 3. Restart Home Assistant Core.
 4. Open the device's firmware update entity, wait until `latest_version` is
-   `0x41013001`, and install the update. Wait for the device to reboot.
+   `0x42013001`, and install the update. Wait for the device to reboot.
 5. Re-interview the device in ZHA (Device → Re-interview) so endpoint `0x0C`
    and its white light entity appear.
 

@@ -166,6 +166,31 @@ void user_app_init(void)
 	zcl_register(SAMPLE_LIGHT_ENDPOINT, SAMPLELIGHT_CB_CLUSTER_NUM, (zcl_specClusterInfo_t *)g_sampleLightClusterList);
 	zcl_register(SAMPLE_WHITE_ENDPOINT, WHITE_CB_CLUSTER_NUM, (zcl_specClusterInfo_t *)g_whiteClusterList);
 
+	/* Drop reporting-table entries restored from NV that refer to attributes
+	 * no longer present (e.g. colour temperature removed from EP11 after a
+	 * firmware upgrade). Otherwise zigpy's report timer raises a ZCL
+	 * exception and the controller resets. */
+	{
+		u8 active = 0;
+		for (u8 i = 0; i < ZCL_REPORTING_TABLE_NUM; i++)
+		{
+			reportCfgInfo_t *pEntry = &reportingTab.reportCfgInfo[i];
+			if (pEntry->used)
+			{
+				if (!zcl_findAttribute(pEntry->endPoint, pEntry->clusterID, pEntry->attrID))
+				{
+					zcl_reportCfgInfoEntryClear(pEntry);
+				}
+				else
+				{
+					active++;
+				}
+			}
+		}
+		reportingTab.reportNum = active;
+		zcl_reportingTab_save();
+	}
+
 #if ZCL_GP_SUPPORT
 	/* Initialize GP */
 	gp_init(SAMPLE_LIGHT_ENDPOINT);

@@ -135,11 +135,11 @@ static void sampleLight_moveToLevelProcess(u8 cmdId, moveToLvl_t *cmd)
 
 	if (levelInfo.withOnOff)
 	{
-		if (levelInfo.stepLevel256 > 0)
+		if (cmd->level > 0)
 		{
 			sampleLight_onoff(ZCL_CMD_ONOFF_ON);
 		}
-		else if (pLevel->curLevel == ZCL_LEVEL_ATTR_MIN_LEVEL)
+		else
 		{
 			sampleLight_onoff(ZCL_CMD_ONOFF_OFF);
 		}
