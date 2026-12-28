@@ -107,7 +107,7 @@ def start_driver() -> None:
         "--region", env.get("TV_REGION", "bottom"),
         "--bottom-frac", env.get("TV_BOTTOM_FRAC", "0.2"),
         "--saturation", env.get("TV_SATURATION", "1.25"),
-        "--alpha", env.get("TV_ALPHA", "0.22"),
+        "--alpha", env.get("TV_ALPHA", "0.25"),
     ]
     _proc = subprocess.Popen(args, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
     PIDFILE.write_text(str(_proc.pid))

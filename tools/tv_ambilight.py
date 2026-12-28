@@ -145,13 +145,54 @@ def average_colour(
     return rgb, brightness
 
 
-def capture_adb(adb: str, host: str) -> bytes | None:
+def get_screen_size(adb: str, host: str) -> tuple[int, int] | None:
+    try:
+        res = subprocess.run(
+            [adb, "-s", host, "shell", "wm", "size"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3,
+        )
+        text = res.stdout.decode(errors="replace")
+        m = None
+        for line in text.splitlines():
+            if "size:" in line:
+                part = line.split("size:", 1)[1].strip()
+                if "x" in part:
+                    ww, hh = part.split("x", 1)
+                    m = (int(ww), int(hh))
+                    if "Override" in line:
+                        break
+        return m
+    except Exception:
+        return None
+
+
+def capture_adb(adb: str, host: str, crop: tuple[int, int, float] | None = None) -> bytes | None:
+    """Capture the TV screen.
+
+    When ``crop`` is (w, h, bottom_frac), only the bottom band is pulled over
+    ADB (``screencap | tail -c N``) which is ~2.5x faster than the full 8 MB
+    frame (approx 0.5 s instead of 1.3 s on MiTV).  Falls back to full capture.
+    """
+    if crop is not None:
+        w, h, frac = crop
+        y0 = int(h * (1.0 - max(0.05, min(1.0, frac))))
+        ch = h - y0
+        n = w * ch * 4
+        try:
+            res = subprocess.run(
+                [adb, "-s", host, "shell", f"screencap | tail -c {n}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4,
+            )
+            if res.returncode == 0 and len(res.stdout) == n:
+                return struct.pack("<III", w, ch, 1) + res.stdout
+        except Exception as exc:  # noqa: BLE001
+            print("fast crop failed:", exc, file=sys.stderr)
     try:
         res = subprocess.run(
             [adb, "-s", host, "exec-out", "screencap"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=3,
+            timeout=4,
         )
     except Exception as exc:  # noqa: BLE001
         print("adb failed:", exc, file=sys.stderr)
@@ -181,7 +222,7 @@ def main() -> int:
     ap.add_argument("--saturation", type=float, default=1.25)
     ap.add_argument("--region", default="bottom", choices=["bottom", "top", "left", "right", "full"])
     ap.add_argument("--bottom-frac", type=float, default=0.2, help="fraction of frame height/width sampled for edge regions")
-    ap.add_argument("--alpha", type=float, default=0.55, help="colour smoothing 0..1")
+    ap.add_argument("--alpha", type=float, default=0.25, help="base colour smoothing 0..1 (adaptive up to 0.7)")
     ap.add_argument("--fixed-brightness", type=int, default=0, help="0 = auto from frame luma")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--test", action="store_true", help="synthetic frames, no TV needed")
@@ -192,9 +233,12 @@ def main() -> int:
         print("HA_TOKEN / --token is required unless --dry-run", file=sys.stderr)
         return 2
 
+    screen_size = None
     if not args.test:
         subprocess.run([args.adb, "connect", args.adb_host], check=False,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if args.region == "bottom":
+            screen_size = get_screen_size(args.adb, args.adb_host)
 
     if not args.dry_run:
         post_service(args.ha_url, args.token, "light/turn_on",
@@ -207,12 +251,19 @@ def main() -> int:
 
     try:
         while True:
-            frame = synthetic_frame(time.time() - t0) if args.test else capture_adb(args.adb, args.adb_host)
+            crop = None
+            if not args.test and screen_size and args.region == "bottom":
+                crop = (screen_size[0], screen_size[1], args.bottom_frac)
+            frame = synthetic_frame(time.time() - t0) if args.test else capture_adb(args.adb, args.adb_host, crop)
             if frame:
                 parsed = parse_screencap(frame)
                 if parsed:
                     w, h, rgba = parsed
-                    rgb, bright = average_colour(w, h, rgba, args.saturation, args.region, args.bottom_frac)
+                    if crop is not None and h == screen_size[1] - int(screen_size[1] * (1.0 - max(0.05, min(1.0, args.bottom_frac)))):
+                        # frame already contains only the bottom band
+                        rgb, bright = average_colour(w, h, rgba, args.saturation, "bottom", 1.0)
+                    else:
+                        rgb, bright = average_colour(w, h, rgba, args.saturation, args.region, args.bottom_frac)
                     if args.fixed_brightness:
                         bright = max(1, min(254, args.fixed_brightness))
                     if smooth_rgb is None:
@@ -223,10 +274,10 @@ def main() -> int:
                         # adaptive easing: small drift stays silky, big scene changes
                         # catch up quickly instead of lagging behind the TV frame
                         delta = max(abs(rgb[i] - smooth_rgb[i]) for i in range(3))
-                        a = min(0.6, base + (delta / 255.0) * 0.40)
+                        a = min(0.7, base + (delta / 255.0) * 0.45)
                         smooth_rgb = [int(smooth_rgb[i] + (rgb[i] - smooth_rgb[i]) * a) for i in range(3)]
                         bdelta = abs(bright - smooth_bright)
-                        ab = min(0.6, base + (bdelta / 255.0) * 0.40)
+                        ab = min(0.7, base + (bdelta / 255.0) * 0.45)
                         smooth_bright = int(smooth_bright + (bright - smooth_bright) * ab)
 
                     if args.dry_run:
