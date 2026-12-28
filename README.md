@@ -1,0 +1,101 @@
+# GLEDOPTO GL-C-008P dual-channel replacement firmware
+
+Replacement Zigbee firmware for the **GLEDOPTO GL-C-008P** (5-in-1 Pro LED controller,
+Telink TLSR8258F512ET32) that splits the controller into two independent light endpoints:
+
+| Endpoint | HA entity | Clusters | Drives |
+|---|---|---|---|
+| `0x0B` (11) | colour light | On/Off, Level, Color (XY + HS + color loop) | R / G / B strip |
+| `0x0C` (12) | white light | On/Off, Level | C + W channels together |
+
+This makes it possible to turn the white strip and the colour strip on/off independently,
+dim them separately, and run colour animations / `colorloop` on the colour strip while the
+white strip stays on.
+
+## Background
+
+Stock GL-C-008P firmware is a 1-ID RGB+CCT light: selecting colour turns off the C/W
+channels, and selecting colour temperature turns off RGB. The hardware has five
+independent PWM channels (`R/G/B/C/W`) driven by a Telink TLSR8258, and an open-source
+replacement firmware base already exists:
+[`devbis/glc002-firmware`](https://github.com/devbis/glc002-firmware) (fork of
+`MartB/glc002-firmware`), which targets the same 5-in-1 platform (GL-C-002P is a
+white-label of GL-C-008P).
+
+This project is a fork of that base with the following changes:
+
+- endpoint 11 moved to the stock endpoint ID `0x0B` and restricted to RGB colour;
+  C/W channels are no longer zeroed when RGB is updated;
+- new endpoint `0x0C` with On/Off + Level controlling the C/W channels at equal duty
+  (works whether the white strip is wired to `C`, `W`, or both);
+- colour-temperature attributes removed from EP11 so Home Assistant exposes only
+  colour modes instead of a dead colour-temp slider;
+- ZCL `color_loop_set` implemented for the HA `colorloop` effect;
+- firmware version bumped to `0x41013001`, OTA manufacturer `0x124F`, image type `0x1419`.
+
+## Build
+
+Requirements:
+
+- [`devbis/tc32`](https://github.com/devbis/tc32) (`linux` branch)
+- [`devbis/tl_zigbee_sdk`](https://github.com/devbis/tl_zigbee_sdk) (`3.6.8.6` branch)
+- CMake ≥ 3.8
+
+```bash
+git clone https://github.com/devbis/tc32.git -b linux --depth 1 tc32
+git clone https://github.com/devbis/tl_zigbee_sdk.git -b 3.6.8.6 --depth 1 tl_zigbee_sdk
+
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DSDK_PREFIX="$PWD/tl_zigbee_sdk" \
+  -DTOOLCHAIN_PREFIX="$PWD/tc32"
+cmake --build build --target=glc002.zigbee -j4
+```
+
+The OTA image is written to `build/src/124f-1419-41013001-glc002.zigbee`.
+
+## Flashing via Home Assistant ZHA (local OTA provider)
+
+1. Put the `.zigbee` file into `/config/ota` on the HA host.
+2. Add a local zigpy OTA provider to `/config/configuration.yaml`:
+
+   ```yaml
+   zha:
+     zigpy_config:
+       ota:
+         extra_providers:
+           - type: advanced
+             path: /config/ota
+             warning: "I understand I can *destroy* my devices by enabling OTA updates from files. Some OTA updates can be mistakenly applied to the wrong device, breaking it. I am consciously using this at my own risk."
+   ```
+
+3. Restart Home Assistant Core.
+4. Open the device's firmware update entity, wait until `latest_version` is
+   `0x41013001`, and install the update. Wait for the device to reboot.
+5. Re-interview the device in ZHA (Device → Re-interview) so endpoint `0x0C`
+   and its white light entity appear.
+
+The first flash must come from the stock firmware (version `0x30013001` or older).
+Subsequent updates can use the same local OTA flow with a higher `APP_RELEASE` in
+`src/version_cfg.h`.
+
+> ⚠️ Flashing custom firmware can brick the device. Check that your unit really is
+> the Telink-based GL-C-008P 5-in-1 (stock firmware `0x...3001` family); the firmware
+> has PWM pinout for the Gledopto 5-in-1 mini board (`board_glc002p.h`).
+
+## Wiring note
+
+The controller has common-anode outputs (`V+`, `R`, `G`, `B`, `C`, `W`). The white strip
+can be connected to `C` or `W` (or both for a CCT strip); the white endpoint drives both
+channels with the same duty.
+
+## Credits / provenance
+
+- Base firmware: [`devbis/glc002-firmware`](https://github.com/devbis/glc002-firmware),
+  original by MartB, based on the Telink Zigbee SDK example.
+- Telink Zigbee SDK 3.6.8.6 and the TC32 toolchain (Apache-2.0 / Telink SDK terms).
+- Protocol observations from the Zigbee2MQTT / ZHA community.
+
+## License
+
+The firmware source headers are licensed under the Apache License, Version 2.0.
+This project follows the upstream firmware licensing; use at your own risk.
