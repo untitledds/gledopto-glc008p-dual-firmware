@@ -498,24 +498,26 @@ static void effect_apply(void)
 			{
 				sum += fireHeat[i];
 			}
-			heatVis = (u8)((sum * 11) / (12 * 10));
+			heatVis = (u8)((sum * 8) / (12 * 10));
 			if (heatVis > 255) heatVis = 255;
-			/* FastLED HeatColor-like mapping: red -> orange/yellow -> white */
+			/* Fire palette mapping: mostly deep red/orange, yellow only on hot peaks.
+			 * 0..85 dim red, 86..179 red -> orange/yellow (hue 0..45 deg),
+			 * 180..255 yellow -> white. */
 			if (heatVis < 86)
 			{
 				hue = 0;
 				sat = 254;
 			}
-			else if (heatVis < 171)
+			else if (heatVis < 180)
 			{
-				u16 ramp = (u16)(heatVis - 86) * 3;
-				hue = (u16)(((u32)ramp * 10922) / 255);
+				u16 ramp = (u16)((heatVis - 86) * 255) / 94;
+				hue = (u16)(((u32)ramp * 8192) / 255);
 				sat = 254;
 			}
 			else
 			{
-				u8 bramp = (u8)((heatVis - 171) * 3);
-				hue = 10922;
+				u8 bramp = (u8)(((u16)(heatVis - 180) * 255) / 75);
+				hue = 8192;
 				sat = (u8)(254 - ((u16)bramp * 254) / 255);
 			}
 			level = (u8)(((u16)baseLevel * (heatVis + 40)) / 295);
@@ -571,8 +573,8 @@ static void effect_apply(void)
 			}
 			candleTarget = (u8)target;
 		}
-		hue = (u16)(900 + (u16)candleS * 10);
-		sat = 160;
+		hue = (u16)(700 + (u16)candleS * 7);
+		sat = 180;
 		level = (u8)(((u16)baseLevel * candleS) / 255);
 		effectHue = hue;
 		effectSat = sat;
