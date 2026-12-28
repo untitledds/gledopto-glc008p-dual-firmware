@@ -152,6 +152,34 @@ speaker you need a monitor/loopback source (Linux PulseAudio monitor, Windows St
 or a USB sound card/microphone). If the speaker only exposes playback metadata, use its
 `media_player` state in HA to trigger effects instead.
 
+
+## TV / video ambilight
+
+For video from apps on an Android TV / Google TV (YouTube, Kodi, etc.) use
+`tools/tv_ambilight.py`.  It grabs frames with Android `adb exec-out screencap`,
+computes a smoothed edge-weighted average colour/brightness and pushes it to the
+light in `music` mode (2 fps by default; ambient glow, not frame-accurate sync).
+
+1. On the TV enable developer options and network ADB debugging (Xiaomi MiTV:
+   Settings -> Device Preferences -> About -> tap Build number 7 times ->
+   Developer options -> USB/ADB debugging).  Approve the RSA prompt on first
+   connect, or run `adb connect <tv-ip>:5555` once manually.
+2. Run:
+
+   ```bash
+   HA_TOKEN=... python3 tools/tv_ambilight.py \
+     --adb-host 192.168.89.253:5555 \
+     --ha-url http://192.168.89.23:8123 \
+     --entity light.gledopto_gl_c_008p
+   ```
+
+`--test --dry-run` works without a TV and prints the computed colours.
+Limitations: whole RGB strip shows one colour (it is not addressable); Zigbee
+updates at ~2 fps; `adb screencap` adds ~0.2-1 s latency.  For true low-latency
+or per-zone ambilight use an HDMI capture card / Hyperion with an addressable
+strip (e.g. WLED), or add a second Zigbee controller/dimmable white channel if
+you only need white bias lighting.
+
 ## Credits / provenance
 
 - Base firmware: [`devbis/glc002-firmware`](https://github.com/devbis/glc002-firmware),
