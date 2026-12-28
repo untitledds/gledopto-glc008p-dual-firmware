@@ -35,8 +35,17 @@ This project is a fork of that base with the following changes:
   exception/reboot after upgrading from stock firmware with the old colour-temperature
   reporting entries);
 - `MoveToLevelWithOnOff` turns the RGB light on correctly when ZHA turns it on via its
-  minimum-brightness step (`level=2`);
-- firmware version bumped to `0x42013001`, OTA manufacturer `0x124F`, image type `0x1419`.
+  minimum-brightness step (`level=2`) and fades from minimum when turned on from off;
+- removed the double sRGB gamma from the XY-to-RGB path so colour-strip brightness
+  follows the same square-law dimming curve as the white strip (smooth fades);
+- smooth transitions for both strips (turn-on from off, turn-off fade, XY colour fade);
+- built-in RGB effects engine (`rainbow`, `breathe`, `fire`, `candle`, `police`, `strobe`,
+  `party`, `lightning`, external `music` mode) controlled by manufacturer attributes
+  `0xE000` (mode), `0xE001` (speed), `0xE002` (param) on the Color cluster;
+- bundled ZHA custom quirk (`ha/custom_quirks/gledopto_dual.py`) that exposes all
+  effects in the light's `effect_list` plus an "Effect speed" number entity;
+- `tools/music_reactive.py` external audio-reactive driver (see below);
+- firmware version bumped to `0x45013001`, OTA manufacturer `0x124F`, image type `0x1419`.
 
 ## Build
 
@@ -75,7 +84,7 @@ The OTA image is written to `build/src/124f-1419-41013001-glc002.zigbee`.
 
 3. Restart Home Assistant Core.
 4. Open the device's firmware update entity, wait until `latest_version` is
-   `0x42013001`, and install the update. Wait for the device to reboot.
+   `0x45013001`, and install the update. Wait for the device to reboot.
 5. Re-interview the device in ZHA (Device → Re-interview) so endpoint `0x0C`
    and its white light entity appear.
 
@@ -92,6 +101,56 @@ Subsequent updates can use the same local OTA flow with a higher `APP_RELEASE` i
 The controller has common-anode outputs (`V+`, `R`, `G`, `B`, `C`, `W`). The white strip
 can be connected to `C` or `W` (or both for a CCT strip); the white endpoint drives both
 channels with the same duty.
+
+
+## Built-in effects
+
+Flash the `0x45013001` image, install the custom quirk and restart Home Assistant:
+
+```bash
+mkdir -p /config/custom_quirks
+cp ha/custom_quirks/gledopto_dual.py /config/custom_quirks/
+```
+
+```yaml
+zha:
+  custom_quirks_path: /config/custom_quirks
+```
+
+After ZHA restart the RGB light `effect_list` contains:
+`off`, `colorloop`, `rainbow`, `breathe`, `fire`, `candle`, `police`, `strobe`,
+`party`, `lightning`, `music`.
+
+Effects run on the controller itself (20 ms tick), independent of Home Assistant.
+The `music` effect is an external-control mode: the controller stops its internal
+animation and expects fast colour/brightness commands (standard `light.turn_on` calls).
+`Effect speed` is exposed as a number entity (`1..255`).
+
+The white endpoint is independent and is not affected by RGB effects.
+
+## Music-reactive control
+
+The controller has no microphone. `tools/music_reactive.py` runs on any machine that
+can capture audio (PulseAudio monitor, Windows stereo mix / virtual cable via ffmpeg,
+an HTTP audio stream, or a microphone), computes loudness/spectral estimates and pushes
+fast colour/brightness updates to Home Assistant over REST.
+
+```bash
+HA_TOKEN=... python3 tools/music_reactive.py \
+  --ha-url http://192.168.89.23:8123 \
+  --entity light.gledopto_gl_c_008p \
+  --source-cmd "parec --format=s16le --rate=8000 --channels=1 --device=@DEFAULT_MONITOR@"
+```
+
+Any command producing raw signed 16-bit little-endian mono PCM at 8 kHz on stdout works
+(see `--source-cmd` examples in the script header). Use `--test --dry-run` to see the
+reactive mapping without talking to HA.
+
+Because Zigbee is not a high-bandwidth link, updates are sent at ~8 Hz; this gives good
+beat/colour pulsing but not microsecond-perfect beat sync. For true audio capture of a
+speaker you need a monitor/loopback source (Linux PulseAudio monitor, Windows Stereo Mix
+or a USB sound card/microphone). If the speaker only exposes playback metadata, use its
+`media_player` state in HA to trigger effects instead.
 
 ## Credits / provenance
 

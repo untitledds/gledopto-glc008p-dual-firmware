@@ -164,6 +164,11 @@ static void sampleLight_zclWriteReqCmd(u16 clusterId, zclWriteCmd_t *pWriteReqCm
 			zcl_onOffAttr_save();
 			break;
 		}
+		else if (clusterId == ZCL_CLUSTER_LIGHTING_COLOR_CONTROL &&
+				 (attr[i].attrID == 0xE000 || attr[i].attrID == 0xE001 || attr[i].attrID == 0xE002))
+		{
+			sampleLight_effectAttrWritten();
+		}
 		else if (clusterId == ZCL_CLUSTER_LIGHTING_COLOR_CONTROL && attr[i].attrID == ZCL_ATTRID_START_UP_COLOR_TEMPERATURE_MIREDS)
 		{
 			zcl_colorCtrlAttr_save();

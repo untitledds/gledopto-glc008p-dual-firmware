@@ -369,10 +369,9 @@ void hwLight_colorUpdate_XY2RGB(u16 xI, u16 yI, u8 level)
 	float g = max2(X * -0.9692660f + Y * 1.8760108f + Z * 0.0415560f,0);
 	float b = max2(X * 0.0556434f + Y * -0.2040259f + Z * 1.0572252f,0);
 	
-	// Apply LINEAR => SRGB Gamma correction
-	r = LINEAR_TO_SRGB_GAMMA_CORRECTION(r);
-	g = LINEAR_TO_SRGB_GAMMA_CORRECTION(g);
-	b = LINEAR_TO_SRGB_GAMMA_CORRECTION(b);
+	/* Keep linear RGB here: hwLight_colorUpdate_RGB applies the square-law
+	 * dimming curve (also used by the HSV/effects path), giving perceptually
+	 * smooth brightness transitions on the colour strip. */
 
 	float maxComponent = max3(r, g, b);
 	if (maxComponent > 1.0f) {

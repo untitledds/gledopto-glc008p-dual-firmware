@@ -217,6 +217,9 @@ extern zcl_levelAttr_t g_zcl_levelAttrs;
 extern zcl_lightColorCtrlAttr_t g_zcl_colorCtrlAttrs;
 extern zcl_onOffAttr_t g_zcl_whiteOnOffAttrs;
 extern zcl_levelAttr_t g_zcl_whiteLevelAttrs;
+extern u8 g_zcl_effectMode;
+extern u8 g_zcl_effectSpeed;
+extern u8 g_zcl_effectParam;
 
 #define zcl_sceneAttrGet() &g_zcl_sceneAttrs
 #define zcl_onoffAttrGet() &g_zcl_onOffAttrs

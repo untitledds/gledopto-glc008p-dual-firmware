@@ -356,6 +356,332 @@ static void sampleLight_colorLoopTimerStop(void)
 }
 
 /*********************************************************************
+ * Built-in effects engine (EP 11 RGB strip)
+ * Modes written through manufacturer attribute 0xE000 on Color cluster:
+ * 0 off, 2 rainbow, 3 breathe, 4 fire, 5 candle, 6 police, 7 strobe,
+ * 8 party, 9 lightning.
+ * Speed attribute 0xE001: 1..255.
+ */
+#define EFFECT_MODE_OFF       0
+#define EFFECT_MODE_RAINBOW   2
+#define EFFECT_MODE_BREATHE   3
+#define EFFECT_MODE_FIRE      4
+#define EFFECT_MODE_CANDLE    5
+#define EFFECT_MODE_POLICE    6
+#define EFFECT_MODE_STROBE    7
+#define EFFECT_MODE_PARTY     8
+#define EFFECT_MODE_LIGHTNING 9
+#define EFFECT_MODE_MUSIC     10
+
+static ev_timer_event_t *effectTimerEvt = NULL;
+static u8 effectMode = 0;
+static u8 effectSaved = 0;
+static u8 effectSavedColorMode = 0;
+static u8 effectSavedEnhancedColorMode = 0;
+static u8 effectSavedHue = 0;
+static u8 effectSavedSat = 0;
+static u16 effectSavedEnhancedHue = 0;
+static u16 effectSavedX = 0;
+static u16 effectSavedY = 0;
+static u16 effectPhase = 0;
+static u16 effectTickCnt = 0;
+static u32 effectRng = 0x12345678UL;
+static u16 effectHue = 0;
+static u16 effectTargetHue = 0;
+static u8 effectSat = 254;
+static u8 effectTargetSat = 254;
+static u8 effectLevel = 255;
+static u8 effectTargetLevel = 255;
+static u8 effectFlashLeft = 0;
+static u16 effectGap = 0;
+
+static s32 sampleLight_effectTimerEvtCb(void *arg);
+
+static void effect_apply(void)
+{
+	zcl_lightColorCtrlAttr_t *pColor = zcl_colorAttrGet();
+	zcl_levelAttr_t *pLevel = zcl_levelAttrGet();
+	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
+	u8 baseLevel = pLevel->curLevel;
+	u16 speed = g_zcl_effectSpeed;
+	u16 hue = effectHue;
+	u8 sat = effectSat;
+	u8 level = baseLevel;
+	u16 r;
+
+	if (effectMode == EFFECT_MODE_OFF || effectMode == EFFECT_MODE_MUSIC || !pOnOff->onOff)
+	{
+		return;
+	}
+
+	effectTickCnt++;
+	effectRng = effectRng * 1664525UL + 1013904223UL;
+	r = (u16)(effectRng >> 16);
+
+	switch (effectMode)
+	{
+	case EFFECT_MODE_RAINBOW:
+		effectHue = (u16)(effectHue + 96 + speed * 2);
+		hue = effectHue;
+		sat = 254;
+		level = baseLevel;
+		break;
+
+	case EFFECT_MODE_BREATHE:
+	{
+		u16 tri;
+		effectPhase = (u16)(effectPhase + 64 + speed * 3);
+		tri = (effectPhase < 32768) ? (u16)(effectPhase * 2) : (u16)((65535 - effectPhase) * 2);
+		hue = effectHue;
+		sat = effectSat;
+		level = (u8)(((u16)baseLevel * tri) / 65535);
+		break;
+	}
+
+	case EFFECT_MODE_FIRE:
+		if ((effectTickCnt & 1) == 0 || effectTargetLevel == 0)
+		{
+			effectTargetHue = (u16)(1200 + (r % 2800));
+			effectTargetSat = (u8)(210 + ((r >> 5) % 45));
+			effectTargetLevel = (u8)(150 + ((r >> 3) % 105));
+		}
+		effectHue = (u16)((s32)effectHue + ((s32)effectTargetHue - (s32)effectHue) / 3);
+		effectSat = (u8)((s32)effectSat + ((s32)effectTargetSat - (s32)effectSat) / 3);
+		effectLevel = (u8)((s32)effectLevel + ((s32)effectTargetLevel - (s32)effectLevel) / 2);
+		hue = effectHue;
+		sat = effectSat;
+		level = (u8)(((u16)baseLevel * effectLevel) / 255);
+		break;
+
+	case EFFECT_MODE_CANDLE:
+		if ((effectTickCnt & 3) == 0)
+		{
+			effectTargetHue = (u16)(1500 + (r % 800));
+			effectTargetSat = (u8)(150 + ((r >> 5) % 50));
+			effectTargetLevel = (u8)(190 + ((r >> 3) % 65));
+		}
+		effectHue = (u16)((s32)effectHue + ((s32)effectTargetHue - (s32)effectHue) / 6);
+		effectSat = (u8)((s32)effectSat + ((s32)effectTargetSat - (s32)effectSat) / 6);
+		effectLevel = (u8)((s32)effectLevel + ((s32)effectTargetLevel - (s32)effectLevel) / 4);
+		hue = effectHue;
+		sat = effectSat;
+		level = (u8)(((u16)baseLevel * effectLevel) / 255);
+		break;
+
+	case EFFECT_MODE_POLICE:
+	{
+		u16 period = (u16)(12 + ((255 - speed) * 16) / 255);
+		if (((effectTickCnt / period) & 1) == 0)
+		{
+			hue = 0;
+			sat = 254;
+		}
+		else
+		{
+			hue = 43690;
+			sat = 254;
+		}
+		level = baseLevel;
+		break;
+	}
+
+	case EFFECT_MODE_STROBE:
+	{
+		u16 half = (u16)(1 + ((255 - speed) * 4) / 255);
+		hue = 0;
+		sat = 0;
+		level = (((effectTickCnt / half) & 1) == 0) ? baseLevel : 0;
+		break;
+	}
+
+	case EFFECT_MODE_PARTY:
+	{
+		u16 period = (u16)(2 + ((255 - speed) * 10) / 255);
+		if ((effectTickCnt % period) == 0)
+		{
+			effectTargetHue = r;
+		}
+		effectHue = effectTargetHue;
+		hue = effectHue;
+		sat = 254;
+		level = baseLevel;
+		break;
+	}
+
+	case EFFECT_MODE_LIGHTNING:
+		hue = 0;
+		sat = 0;
+		if (effectFlashLeft > 0)
+		{
+			effectFlashLeft--;
+			level = baseLevel;
+		}
+		else
+		{
+			if (effectGap > 0)
+			{
+				effectGap--;
+			}
+			if (effectGap == 0 && ((r % 100) < 12))
+			{
+				effectFlashLeft = (u8)(1 + (r % 3));
+				effectGap = (u16)(15 + ((r >> 4) % 70));
+				level = baseLevel;
+			}
+			else
+			{
+				if (effectGap == 0)
+				{
+					effectGap = 1;
+				}
+				level = 0;
+			}
+		}
+		break;
+
+	default:
+		return;
+	}
+
+	pColor->enhancedColorMode = ZCL_ENHANCED_COLOR_MODE_CURRENT_HUE_SATURATION;
+	pColor->colorMode = ZCL_COLOR_MODE_CURRENT_HUE_SATURATION;
+	pColor->enhancedCurrentHue = hue;
+	pColor->currentHue = (u8)(hue >> 8);
+	pColor->currentSaturation = sat;
+
+	hwLight_colorUpdate_HSV2RGB(hue, sat, level, true);
+}
+
+static s32 sampleLight_effectTimerEvtCb(void *arg)
+{
+	if (effectMode == EFFECT_MODE_OFF)
+	{
+		effectTimerEvt = NULL;
+		return -1;
+	}
+
+	effect_apply();
+	return 0;
+}
+
+static void effect_stop_timer(void)
+{
+	if (effectTimerEvt)
+	{
+		TL_ZB_TIMER_CANCEL(&effectTimerEvt);
+		effectTimerEvt = NULL;
+	}
+}
+
+/* Called by the ZCL write hook after effect/speed attributes were updated. */
+void sampleLight_effectAttrWritten(void)
+{
+	zcl_lightColorCtrlAttr_t *pColor = zcl_colorAttrGet();
+	u8 mode = g_zcl_effectMode;
+
+	if (mode == effectMode)
+	{
+		return;
+	}
+
+	if (mode == EFFECT_MODE_OFF)
+	{
+		if (effectMode != EFFECT_MODE_OFF)
+		{
+			effect_stop_timer();
+			effectMode = EFFECT_MODE_OFF;
+			if (effectSaved)
+			{
+				pColor->colorMode = effectSavedColorMode;
+				pColor->enhancedColorMode = effectSavedEnhancedColorMode;
+				pColor->currentHue = effectSavedHue;
+				pColor->currentSaturation = effectSavedSat;
+				pColor->enhancedCurrentHue = effectSavedEnhancedHue;
+				pColor->currentX = effectSavedX;
+				pColor->currentY = effectSavedY;
+				effectSaved = 0;
+			}
+			light_fresh();
+		}
+		return;
+	}
+
+	/* stop standard color loop if running */
+	if (pColor->colorLoopActive)
+	{
+		pColor->colorLoopActive = 0;
+		sampleLight_colorLoopTimerStop();
+	}
+
+	if (mode == EFFECT_MODE_MUSIC)
+	{
+		/* external control mode: no internal animation, standard colour/level commands pass through */
+		effect_stop_timer();
+		if (effectSaved)
+		{
+			pColor->colorMode = effectSavedColorMode;
+			pColor->enhancedColorMode = effectSavedEnhancedColorMode;
+			pColor->currentHue = effectSavedHue;
+			pColor->currentSaturation = effectSavedSat;
+			pColor->enhancedCurrentHue = effectSavedEnhancedHue;
+			pColor->currentX = effectSavedX;
+			pColor->currentY = effectSavedY;
+			effectSaved = 0;
+			light_fresh();
+		}
+		effectMode = mode;
+		return;
+	}
+
+	if (!effectSaved)
+	{
+		effectSavedColorMode = pColor->colorMode;
+		effectSavedEnhancedColorMode = pColor->enhancedColorMode;
+		effectSavedHue = pColor->currentHue;
+		effectSavedSat = pColor->currentSaturation;
+		effectSavedEnhancedHue = pColor->enhancedCurrentHue;
+		effectSavedX = pColor->currentX;
+		effectSavedY = pColor->currentY;
+		effectSaved = 1;
+	}
+
+	if (effectMode == EFFECT_MODE_OFF || effectMode != mode)
+	{
+		effectPhase = 0;
+		effectTickCnt = 0;
+		effectFlashLeft = 0;
+		effectGap = 0;
+		effectRng = 0x12345678UL ^ ((u32)mode * 2654435761UL);
+		effectHue = pColor->enhancedCurrentHue;
+		effectSat = pColor->currentSaturation ? pColor->currentSaturation : 254;
+		effectTargetHue = effectHue;
+		effectTargetSat = effectSat;
+		effectLevel = 255;
+		effectTargetLevel = 0;
+	}
+
+	effectMode = mode;
+	pColor->colorMode = ZCL_COLOR_MODE_CURRENT_HUE_SATURATION;
+	pColor->enhancedColorMode = ZCL_ENHANCED_COLOR_MODE_CURRENT_HUE_SATURATION;
+
+	effect_stop_timer();
+	effectTimerEvt = TL_ZB_TIMER_SCHEDULE(sampleLight_effectTimerEvtCb, NULL, ZCL_COLOR_CHANGE_INTERVAL);
+	effect_apply();
+}
+
+static void effect_cancel_for_command(void)
+{
+	if (effectTimerEvt || effectMode != EFFECT_MODE_OFF)
+	{
+		effect_stop_timer();
+		effectMode = EFFECT_MODE_OFF;
+		effectSaved = 0;
+		g_zcl_effectMode = EFFECT_MODE_OFF;
+	}
+}
+
+
+/*********************************************************************
  * @fn      sampleLight_moveToHueProcess
  *
  * @brief
@@ -701,40 +1027,10 @@ static void sampleLight_moveToColorProcess(zcl_colorCtrlMoveToColorCmd_t *cmd)
 	pColor->colorMode = ZCL_COLOR_MODE_CURRENT_X_Y;
 	pColor->enhancedColorMode = ZCL_COLOR_MODE_CURRENT_X_Y;
 
-	// Development override, something is wrong
 	pColor->currentX = cmd->colorX;
 	pColor->currentY = cmd->colorY;
 	sampleLight_colorTimerStop();
 	light_fresh();
-
-	/*
-	colorInfo.currentX256 = (u32)(pColor->currentX) << 8;
-	colorInfo.currentY256 = (u32)(pColor->currentY) << 8;
-
-	u16 remTime = INTERP_STEPS_FROM_ONE_TENTH(cmd->transitionTime, ZCL_COLOR_CHANGE_INTERVAL);
-
-	// Instantaneous update or follow the time-steps calculated above.
-	colorInfo.xyRemainingTime = remTime == 0 ? 1 : remTime;
-
-	colorInfo.stepX256 = ((s32)(cmd->colorX - pColor->currentX)) << 8;
-	colorInfo.stepX256 /= (s32)remTime;
-
-	colorInfo.stepY256 = ((s32)(cmd->colorY - pColor->currentY)) << 8;
-	colorInfo.stepY256 /= (s32)remTime;
-
-	
-
-	light_applyXYUpdate_16(&pColor->currentX, &colorInfo.currentX256, &colorInfo.stepX256, 
-							&pColor->currentY, &colorInfo.currentY256, &colorInfo.stepY256,
-							&colorInfo.xyRemainingTime, ZCL_COLOR_ATTR_XY_MIN, ZCL_COLOR_ATTR_XY_MAX, FALSE);
-
-	sampleLight_colorTimerStop();
-	if (colorInfo.xyRemainingTime)
-	{
-		colorTimerEvt = TL_ZB_TIMER_SCHEDULE(sampleLight_colorTimerEvtCb, NULL, ZCL_COLOR_CHANGE_INTERVAL);
-	}
-
-	*/
 }
 
 /*********************************************************************
@@ -1213,6 +1509,12 @@ status_t sampleLight_colorCtrlCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, voi
 {
 	if (pAddrInfo->dstEp == SAMPLE_LIGHT_ENDPOINT)
 	{
+		/* In external/music mode normal colour commands are expected and must not cancel the mode. */
+		if (!(effectMode == EFFECT_MODE_MUSIC && cmdId != ZCL_CMD_LIGHT_COLOR_CONTROL_COLOR_LOOP_SET))
+		{
+			effect_cancel_for_command();
+		}
+
 		switch (cmdId)
 		{
 		case ZCL_CMD_LIGHT_COLOR_CONTROL_MOVE_TO_HUE:

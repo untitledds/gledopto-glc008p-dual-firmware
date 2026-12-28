@@ -122,6 +122,15 @@ static void sampleLight_LevelTimerStop(void)
 static void sampleLight_moveToLevelProcess(u8 cmdId, moveToLvl_t *cmd)
 {
 	zcl_levelAttr_t *pLevel = zcl_levelAttrGet();
+	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
+
+	/* When turning an off light on with a transition, fade from the minimum level,
+	 * not from the previously remembered brightness. */
+	if ((cmdId == ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF) && !pOnOff->onOff && (cmd->level > 0) &&
+		(cmd->transitionTime != 0) && (cmd->transitionTime != 0xFFFF))
+	{
+		pLevel->curLevel = ZCL_LEVEL_ATTR_MIN_LEVEL;
+	}
 
 	pLevel->remainingTime = ((cmd->transitionTime == 0) || (cmd->transitionTime == 0xFFFF)) ? 1 : INTERP_STEPS_FROM_ONE_TENTH(cmd->transitionTime, ZCL_LEVEL_CHANGE_INTERVAL);
 
@@ -139,8 +148,9 @@ static void sampleLight_moveToLevelProcess(u8 cmdId, moveToLvl_t *cmd)
 		{
 			sampleLight_onoff(ZCL_CMD_ONOFF_ON);
 		}
-		else
+		else if (pLevel->remainingTime == 0)
 		{
+			/* immediate off; for a timed fade the timer callback switches off at the end */
 			sampleLight_onoff(ZCL_CMD_ONOFF_OFF);
 		}
 	}
@@ -329,9 +339,136 @@ status_t sampleLight_levelCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, void *c
 }
 
 /*********************************************************************
- * White endpoint (EP 0x0C) level handling. Immediate (no transition timer)
- * for simplicity; HA animations target the RGB endpoint independently.
+ * White endpoint (EP 0x0C) level handling with transitions.
  */
+typedef struct
+{
+	s32 stepLevel256;
+	u16 currentLevel256;
+	u8 withOnOff;
+} zcl_whiteLevelInfo_t;
+
+static zcl_whiteLevelInfo_t whiteLevelInfo = {
+	.stepLevel256 = 0,
+	.currentLevel256 = 0,
+	.withOnOff = 0,
+};
+
+static ev_timer_event_t *whiteLevelTimerEvt = NULL;
+
+static void white_levelApplyUpdate(u8 *curLevel, u16 *curLevel256, s32 *stepLevel256, u16 *remainingTime, u8 minLevel, u8 maxLevel, bool wrap)
+{
+	if ((*stepLevel256 > 0) && ((((s32)*curLevel256 + *stepLevel256) / 256) > maxLevel))
+	{
+		*curLevel256 = (wrap) ? ((u16)minLevel * 256 + ((*curLevel256 + *stepLevel256) - (u16)maxLevel * 256) - 256)
+							  : ((u16)maxLevel * 256);
+	}
+	else if ((*stepLevel256 < 0) && ((((s32)*curLevel256 + *stepLevel256) / 256) < minLevel))
+	{
+		*curLevel256 = (wrap) ? ((u16)maxLevel * 256 - ((u16)minLevel * 256 - ((s32)*curLevel256 + *stepLevel256)) + 256)
+							  : ((u16)minLevel * 256);
+	}
+	else
+	{
+		*curLevel256 += *stepLevel256;
+	}
+
+	if (*stepLevel256 > 0)
+	{
+		*curLevel = (*curLevel256 + 127) / 256;
+	}
+	else
+	{
+		*curLevel = *curLevel256 / 256;
+	}
+
+	if (*remainingTime == 0)
+	{
+		*curLevel256 = ((u16)*curLevel) * 256;
+		*stepLevel256 = 0;
+	}
+	else if (*remainingTime != 0xFFFF)
+	{
+		*remainingTime = *remainingTime - 1;
+	}
+
+	whiteLight_fresh();
+}
+
+static s32 sampleWhite_levelTimerEvtCb(void *arg)
+{
+	zcl_levelAttr_t *pLevel = zcl_whiteLevelAttrGet();
+
+	if (pLevel->remainingTime)
+	{
+		white_levelApplyUpdate(&pLevel->curLevel, &whiteLevelInfo.currentLevel256, &whiteLevelInfo.stepLevel256, &pLevel->remainingTime,
+							   ZCL_LEVEL_ATTR_MIN_LEVEL, ZCL_LEVEL_ATTR_MAX_LEVEL, FALSE);
+	}
+
+	if (whiteLevelInfo.withOnOff)
+	{
+		if (pLevel->curLevel == ZCL_LEVEL_ATTR_MIN_LEVEL)
+		{
+			sampleWhite_onoff(ZCL_CMD_ONOFF_OFF);
+		}
+	}
+
+	if (pLevel->remainingTime)
+	{
+		return 0;
+	}
+
+	whiteLevelTimerEvt = NULL;
+	return -1;
+}
+
+static void white_moveToLevelProcess(u8 cmdId, moveToLvl_t *cmd)
+{
+	zcl_levelAttr_t *pLevel = zcl_whiteLevelAttrGet();
+	zcl_onOffAttr_t *pOnOff = zcl_whiteOnOffAttrGet();
+
+	if ((cmdId == ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF) && !pOnOff->onOff && (cmd->level > 0) &&
+		(cmd->transitionTime != 0) && (cmd->transitionTime != 0xFFFF))
+	{
+		pLevel->curLevel = ZCL_LEVEL_ATTR_MIN_LEVEL;
+	}
+
+	pLevel->remainingTime = ((cmd->transitionTime == 0) || (cmd->transitionTime == 0xFFFF)) ? 1 : INTERP_STEPS_FROM_ONE_TENTH(cmd->transitionTime, ZCL_LEVEL_CHANGE_INTERVAL);
+	if (pLevel->remainingTime == 0)
+	{
+		pLevel->remainingTime = 1;
+	}
+
+	whiteLevelInfo.withOnOff = (cmdId == ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF) ? TRUE : FALSE;
+	whiteLevelInfo.currentLevel256 = (u16)(pLevel->curLevel) << 8;
+	whiteLevelInfo.stepLevel256 = ((s32)(cmd->level - pLevel->curLevel)) << 8;
+	whiteLevelInfo.stepLevel256 /= (s32)pLevel->remainingTime;
+
+	white_levelApplyUpdate(&pLevel->curLevel, &whiteLevelInfo.currentLevel256, &whiteLevelInfo.stepLevel256, &pLevel->remainingTime,
+							ZCL_LEVEL_ATTR_MIN_LEVEL, ZCL_LEVEL_ATTR_MAX_LEVEL, FALSE);
+
+	if (whiteLevelInfo.withOnOff)
+	{
+		if (cmd->level > 0)
+		{
+			sampleWhite_onoff(ZCL_CMD_ONOFF_ON);
+		}
+		else if (pLevel->remainingTime == 0)
+		{
+			sampleWhite_onoff(ZCL_CMD_ONOFF_OFF);
+		}
+	}
+
+	if (whiteLevelTimerEvt)
+	{
+		TL_ZB_TIMER_CANCEL(&whiteLevelTimerEvt);
+	}
+	if (pLevel->remainingTime)
+	{
+		whiteLevelTimerEvt = TL_ZB_TIMER_SCHEDULE(sampleWhite_levelTimerEvtCb, NULL, ZCL_LEVEL_CHANGE_INTERVAL);
+	}
+}
+
 status_t sampleWhite_levelCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, void *cmdPayload)
 {
 	zcl_levelAttr_t *pLevel = zcl_whiteLevelAttrGet();
@@ -346,28 +483,8 @@ status_t sampleWhite_levelCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, void *c
 	{
 	case ZCL_CMD_LEVEL_MOVE_TO_LEVEL:
 	case ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF:
-	{
-		moveToLvl_t *cmd = (moveToLvl_t *)cmdPayload;
-		level = cmd->level;
-		pLevel->curLevel = level;
-		pLevel->remainingTime = 0;
-		if (cmdId == ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF)
-		{
-			if (level > 0)
-			{
-				sampleWhite_onoff(ZCL_CMD_ONOFF_ON);
-			}
-			else
-			{
-				sampleWhite_onoff(ZCL_CMD_ONOFF_OFF);
-			}
-		}
-		else
-		{
-			whiteLight_fresh();
-		}
+		white_moveToLevelProcess(cmdId, (moveToLvl_t *)cmdPayload);
 		break;
-	}
 	case ZCL_CMD_LEVEL_MOVE:
 	case ZCL_CMD_LEVEL_MOVE_WITH_ON_OFF:
 	{
@@ -414,6 +531,10 @@ status_t sampleWhite_levelCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, void *c
 	case ZCL_CMD_LEVEL_STOP:
 	case ZCL_CMD_LEVEL_STOP_WITH_ON_OFF:
 		pLevel->remainingTime = 0;
+		if (whiteLevelTimerEvt)
+		{
+			TL_ZB_TIMER_CANCEL(&whiteLevelTimerEvt);
+		}
 		break;
 	default:
 		break;
