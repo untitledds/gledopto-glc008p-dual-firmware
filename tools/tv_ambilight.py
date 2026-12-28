@@ -237,9 +237,15 @@ def main() -> int:
                         smooth_rgb = rgb
                         smooth_bright = bright
                     else:
-                        a = max(0.05, min(1.0, args.alpha))
+                        base = max(0.05, min(1.0, args.alpha))
+                        # adaptive easing: small drift stays silky, big scene changes
+                        # catch up quickly instead of lagging behind the TV frame
+                        delta = max(abs(rgb[i] - smooth_rgb[i]) for i in range(3))
+                        a = min(0.6, base + (delta / 255.0) * 0.40)
                         smooth_rgb = [int(smooth_rgb[i] + (rgb[i] - smooth_rgb[i]) * a) for i in range(3)]
-                        smooth_bright = int(smooth_bright + (bright - smooth_bright) * a)
+                        bdelta = abs(bright - smooth_bright)
+                        ab = min(0.6, base + (bdelta / 255.0) * 0.40)
+                        smooth_bright = int(smooth_bright + (bright - smooth_bright) * ab)
 
                     if args.dry_run:
                         print(f"rgb={smooth_rgb} bright={smooth_bright}", flush=True)
