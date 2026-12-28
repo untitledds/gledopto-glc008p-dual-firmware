@@ -119,7 +119,8 @@ zha:
 
 After ZHA restart the RGB light `effect_list` contains:
 `off`, `colorloop`, `rainbow`, `breathe`, `fire`, `candle`, `police`, `strobe`,
-`party`, `lightning`, `music`.
+`party`, `lightning`, `music`, `tv`.
+`music` and `tv` are external-control modes (both map to controller mode 10: no internal animation, fast colour/brightness commands pass through).
 
 Effects run on the controller itself (20 ms tick), independent of Home Assistant.
 The `music` effect is an external-control mode: the controller stops its internal
@@ -158,7 +159,7 @@ or a USB sound card/microphone). If the speaker only exposes playback metadata, 
 For video from apps on an Android TV / Google TV (YouTube, Kodi, etc.) use
 `tools/tv_ambilight.py`.  It grabs frames with Android `adb exec-out screencap`,
 computes a smoothed edge-weighted average colour/brightness and pushes it to the
-light in `music` mode (2 fps by default; ambient glow, not frame-accurate sync).
+light in `tv` mode (external-control mode 10; 2 fps by default; ambient glow, not frame-accurate sync).
 
 1. On the TV enable developer options and network ADB debugging (Xiaomi MiTV:
    Settings -> Device Preferences -> About -> tap Build number 7 times ->

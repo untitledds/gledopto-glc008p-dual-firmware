@@ -146,6 +146,7 @@ def main() -> int:
     ap.add_argument("--ha-url", default=os.environ.get("HA_URL", "http://192.168.89.23:8123"))
     ap.add_argument("--token", default=os.environ.get("HA_TOKEN", ""))
     ap.add_argument("--entity", default="light.gledopto_gl_c_008p")
+    ap.add_argument("--effect", default="tv", help="HA effect name for external mode (tv)")
     ap.add_argument("--adb-host", default="192.168.89.253:5555")
     ap.add_argument("--adb", default=os.environ.get("ADB", "adb"))
     ap.add_argument("--fps", type=float, default=2.0)
@@ -167,7 +168,7 @@ def main() -> int:
 
     if not args.dry_run:
         post_service(args.ha_url, args.token, "light/turn_on",
-                     {"entity_id": args.entity, "effect": "music"})
+                     {"entity_id": args.entity, "effect": args.effect})
 
     period = 1.0 / max(0.5, args.fps)
     smooth_rgb = None

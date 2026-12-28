@@ -39,8 +39,9 @@ EFFECTS: Final = {
     9: "lightning",
     10: "music",
 }
-CUSTOM_EFFECT_NAMES: Final = tuple(EFFECTS.values())
+CUSTOM_EFFECT_NAMES: Final = tuple(EFFECTS.values()) + ("tv",)
 CUSTOM_EFFECT_VALUES: Final = {name: value for value, name in EFFECTS.items()}
+CUSTOM_EFFECT_VALUES["tv"] = 10  # external TV ambilight driver (same controller mode as music)
 CUSTOM_EFFECT_VALUES[EFFECT_OFF] = 0
 
 
@@ -127,7 +128,7 @@ class GledoptoDualLight(Light):
         if (
             effect is None
             and self._effect in CUSTOM_EFFECT_NAMES
-            and self._effect != "music"
+            and self._effect not in ("music", "tv")
             and (xy_color is not None or color_temp is not None)
         ):
             await self._write_effect(0)
