@@ -218,11 +218,11 @@ def main() -> int:
     ap.add_argument("--effect", default="tv", help="HA effect name for external mode (tv)")
     ap.add_argument("--adb-host", default="192.168.89.253:5555")
     ap.add_argument("--adb", default=os.environ.get("ADB", "adb"))
-    ap.add_argument("--fps", type=float, default=2.0)
+    ap.add_argument("--fps", type=float, default=2.5)
     ap.add_argument("--saturation", type=float, default=1.25)
     ap.add_argument("--region", default="bottom", choices=["bottom", "top", "left", "right", "full"])
     ap.add_argument("--bottom-frac", type=float, default=0.2, help="fraction of frame height/width sampled for edge regions")
-    ap.add_argument("--alpha", type=float, default=0.25, help="base colour smoothing 0..1 (adaptive up to 0.7)")
+    ap.add_argument("--alpha", type=float, default=0.3, help="base colour smoothing 0..1 (adaptive up to 0.75)")
     ap.add_argument("--fixed-brightness", type=int, default=0, help="0 = auto from frame luma")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--test", action="store_true", help="synthetic frames, no TV needed")
@@ -251,6 +251,7 @@ def main() -> int:
 
     try:
         while True:
+            iter_t0 = time.time()
             crop = None
             if not args.test and screen_size and args.region == "bottom":
                 crop = (screen_size[0], screen_size[1], args.bottom_frac)
@@ -274,10 +275,10 @@ def main() -> int:
                         # adaptive easing: small drift stays silky, big scene changes
                         # catch up quickly instead of lagging behind the TV frame
                         delta = max(abs(rgb[i] - smooth_rgb[i]) for i in range(3))
-                        a = min(0.7, base + (delta / 255.0) * 0.45)
+                        a = min(0.75, base + (delta / 255.0) * 0.45)
                         smooth_rgb = [int(smooth_rgb[i] + (rgb[i] - smooth_rgb[i]) * a) for i in range(3)]
                         bdelta = abs(bright - smooth_bright)
-                        ab = min(0.7, base + (bdelta / 255.0) * 0.45)
+                        ab = min(0.75, base + (bdelta / 255.0) * 0.45)
                         smooth_bright = int(smooth_bright + (bright - smooth_bright) * ab)
 
                     if args.dry_run:
@@ -291,7 +292,9 @@ def main() -> int:
                         })
                 else:
                     print("bad screencap frame", file=sys.stderr)
-            time.sleep(period)
+            elapsed = time.time() - iter_t0
+            if elapsed < period:
+                time.sleep(period - elapsed)
     except KeyboardInterrupt:
         pass
     finally:

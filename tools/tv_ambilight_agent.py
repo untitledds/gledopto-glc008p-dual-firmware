@@ -103,11 +103,11 @@ def start_driver() -> None:
         "--ha-url", env.get("HA_URL", "http://192.168.89.23:8123"),
         "--token", env.get("HA_TOKEN", ""),
         "--entity", env.get("TV_ENTITY", "light.gledopto_gl_c_008p"),
-        "--fps", env.get("TV_FPS", "2.0"),
+        "--fps", env.get("TV_FPS", "2.5"),
         "--region", env.get("TV_REGION", "bottom"),
         "--bottom-frac", env.get("TV_BOTTOM_FRAC", "0.2"),
         "--saturation", env.get("TV_SATURATION", "1.25"),
-        "--alpha", env.get("TV_ALPHA", "0.25"),
+        "--alpha", env.get("TV_ALPHA", "0.3"),
     ]
     _proc = subprocess.Popen(args, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
     PIDFILE.write_text(str(_proc.pid))
