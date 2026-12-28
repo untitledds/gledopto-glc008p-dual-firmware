@@ -396,14 +396,12 @@ static u8 effectTargetLevel = 255;
 static u8 effectFlashLeft = 0;
 static u16 effectGap = 0;
 
-/* WLED/FastLED-inspired fire (Fire2012) single-zone simulation */
-#define EFFECT_FIRE_CELLS 24
-static u8 fireHeat[EFFECT_FIRE_CELLS];
-/* Old-HA-script-style lively fire: fast random colour/brightness jumps */
-static u16 fireLastTick = 0;
-static u8 fireLevel = 255;
-static u8 fireVis = 0;
-static u8 fireVisSm = 0;
+/* Soft single-zone fire: asymmetric-attack intensity filter (fast flare, slow decay) */
+static u8 fireInt = 128;
+static u8 fireTarget = 128;
+static u8 fireTickCnt = 0;
+static u8 fireNext = 5;
+
 /* WLED-style candle brightness state */
 static u8 candleS = 128;
 static u8 candleTarget = 132;
@@ -509,94 +507,42 @@ static void effect_apply(void)
 
 	case EFFECT_MODE_FIRE:
 	{
-		/* Fire2012 heat simulation collapsed to one zone, mapped through the WLED
-		 * lava/Fire palette (deep red -> red -> orange -> amber -> yellow -> white).
-		 * Heat target updates every ~100 ms at default speed, but the visible
-		 * palette position is smoothed every 20 ms tick so colours flow instead of
-		 * jumping in square steps. */
-		static const struct { u8 idx; u16 hue; u8 sat; u8 val; } firePal[] = {
-			{  0,     0, 254,   0 }, /* black */
-			{ 46,     0, 254,  77 }, /* dark red 77,0,0 */
-			{ 96,     0, 254, 177 }, /* red 177,0,0 */
-			{108,  1694, 242, 196 }, /* 196,38,9 */
-			{119,  3176, 232, 215 }, /* 215,76,19 */
-			{146,  4560, 223, 235 }, /* 235,115,29 */
-			{174,  5716, 213, 255 }, /* 255,153,41 */
-			{188,  6992, 213, 255 }, /* 255,178,41 */
-			{202,  8319, 213, 255 }, /* 255,204,41 */
-			{218,  9647, 213, 255 }, /* 255,230,41 */
-			{234, 10922, 213, 255 }, /* 255,255,41 */
-			{244, 10922, 112, 255 }, /* 255,255,143 */
-			{255, 10922,   0, 255 }, /* white */
-		};
-		u16 stepEvery = (u16)(6 - ((u16)speed * 4) / 255);
-		if (stepEvery < 2) stepEvery = 2;
-		if (fireLastTick == 0 || (u16)(effectTickCnt - fireLastTick) >= stepEvery)
+		/* Smooth single-zone fire: random brightness targets every 80-140 ms,
+		 * fast attack (30%), slow decay (8%) -> soft living flame.
+		 * Colour is derived from intensity: deep red embers -> orange flashes
+		 * (linear g/r = 0.32 * intensity). */
+		if (++fireTickCnt >= fireNext)
 		{
-			u8 coolMax = (u8)((((20 + speed / 3) * 16) / EFFECT_FIRE_CELLS) + 2);
-			u8 i, k;
-			u16 sum = 0;
-			for (i = 0; i < EFFECT_FIRE_CELLS; i++)
+			fireTickCnt = 0;
+			fireNext = (u8)(4 + (effectRand8() % 4));
+			if (effectRand8() < 38)
 			{
-				u8 cool = coolMax ? (u8)(effectRand8() % coolMax) : 0;
-				u8 minTemp = (i < 3) ? 16 : 0;
-				u8 t = (fireHeat[i] > cool) ? (u8)(fireHeat[i] - cool) : 0;
-				fireHeat[i] = (t < minTemp) ? minTemp : t;
+				fireTarget = (u8)(191 + (effectRand8() % 65));  /* 0.75..1.0 flash */
 			}
-			for (k = EFFECT_FIRE_CELLS - 1; k >= 2; k--)
+			else
 			{
-				fireHeat[k] = (u8)((fireHeat[k - 1] + 2 * fireHeat[k - 2]) / 3);
+				fireTarget = (u8)(64 + (effectRand8() % 103));  /* 0.25..0.65 glow */
 			}
-			if (effectRand8() < g_zcl_effectParam)
-			{
-				u8 y = effectRand8() % 3;
-				u16 v = (u16)fireHeat[y] + 160 + (effectRand8() % 96);
-				fireHeat[y] = (v > 255) ? 255 : (u8)v;
-			}
-			for (i = 0; i < 12; i++)
-			{
-				sum += fireHeat[i];
-			}
-			fireVis = (u8)((sum * 10) / 120);
-			if (fireVis > 255) fireVis = 255;
-			/* intensity: occasional warm spark flare (smoothed below) */
-			if (effectRand8() < g_zcl_effectParam / 10)
-			{
-				fireVis = (u8)(200 + (effectRand8() % 40));
-			}
-			fireLastTick = effectTickCnt;
-		}
-		/* 20 ms exponential smoothing toward the target heat -> flowing colour */
-		{
-			s16 diff = (s16)fireVis - (s16)fireVisSm;
-			fireVisSm = (u8)((s16)fireVisSm + diff / 3);
-			if (diff > 0 && fireVisSm < fireVis && diff < 3) fireVisSm = fireVis;
-			if (diff < 0 && fireVisSm > fireVis && diff > -3) fireVisSm = fireVis;
 		}
 		{
-			u8 seg = 1;
-			u16 h, sat, val;
-			u16 vis = fireVisSm;
-			while (seg < 12 && firePal[seg].idx < vis)
-			{
-				seg++;
-			}
-			{
-				u16 i0 = firePal[seg - 1].idx;
-				u16 i1 = firePal[seg].idx;
-				u16 d = (i1 > i0) ? (i1 - i0) : 1;
-				u16 f = (vis > i0) ? (vis - i0) : 0;
-				h = firePal[seg - 1].hue + (u16)(((s32)firePal[seg].hue - firePal[seg - 1].hue) * (s32)f / (s32)d);
-				sat = firePal[seg - 1].sat + (u16)(((s32)firePal[seg].sat - firePal[seg - 1].sat) * (s32)f / (s32)d);
-				val = firePal[seg - 1].val + (u16)(((s32)firePal[seg].val - firePal[seg - 1].val) * (s32)f / (s32)d);
-			}
-			effectHue = h;
-			effectSat = (u8)sat;
-			fireLevel = (u8)(((u16)baseLevel * val) / 255);
+			s16 diff = (s16)fireTarget - (s16)fireInt;
+			s16 step;
+			if (diff > 0)
+				step = (s16)((diff * 77) / 256);   /* alpha ~0.30 */
+			else
+				step = (s16)((diff * 21) / 256);   /* alpha ~0.08 */
+			if (step == 0 && diff != 0)
+				step = (diff > 0) ? 1 : -1;
+			fireInt = (u8)((s16)fireInt + step);
 		}
-		hue = effectHue;
-		sat = effectSat;
-		level = fireLevel;
+		{
+			u32 lvl = fireInt;
+			hue = (u16)((lvl * 3495UL) / 255UL);      /* 0..19 deg red -> orange */
+			sat = 254; /* full saturation: hue carries the red->orange ratio */
+			level = (u8)(((u16)baseLevel * fireInt) / 255);
+			effectHue = hue;
+			effectSat = sat;
+		}
 		break;
 	}
 
@@ -883,9 +829,10 @@ void sampleLight_effectAttrWritten(void)
 		effectTargetSat = effectSat;
 		effectLevel = 255;
 		effectTargetLevel = 0;
-		memset(fireHeat, 0, sizeof(fireHeat));
-		fireVis = 0;
-		fireVisSm = 0;
+		fireInt = 128;
+		fireTarget = 128;
+		fireTickCnt = 0;
+		fireNext = (u8)(4 + (effectRand8() % 4));
 		candleS = 128;
 		candleTarget = 132;
 		candleStep = 1;

@@ -51,7 +51,7 @@ This project is a fork of that base with the following changes:
   brightness target/fade state machine, WLED-style multi-flash lightning with
   cool white/blue tint, slower default speed (64), speed and intensity
   (`0xE002`) attributes exposed as HA number entities;
-- firmware version bumped to `0x4D013001`, OTA manufacturer `0x124F`, image type `0x1419`.
+- firmware version bumped to `0x4E013001`, OTA manufacturer `0x124F`, image type `0x1419`.
 
 ## Build
 
@@ -97,7 +97,7 @@ The OTA image is written to `build/src/124f-1419-41013001-glc002.zigbee`.
 
 3. Restart Home Assistant Core.
 4. Open the device's firmware update entity, wait until `latest_version` is
-   `0x4D013001`, and install the update. Wait for the device to reboot.
+   `0x4E013001`, and install the update. Wait for the device to reboot.
 5. Re-interview the device in ZHA (Device → Re-interview) so endpoint `0x0C`
    and its white light entity appear.
 
@@ -118,7 +118,7 @@ channels with the same duty.
 
 ## Built-in effects
 
-Flash the `0x4D013001` image, install the custom quirk and restart Home Assistant:
+Flash the `0x4E013001` image, install the custom quirk and restart Home Assistant:
 
 ```bash
 mkdir -p /config/custom_quirks
