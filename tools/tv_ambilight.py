@@ -92,10 +92,11 @@ def average_colour(
 ) -> tuple[list[int], int]:
     """Return (rgb[], brightness 0..254) from a screen region.
 
-    Ambilight strip is usually under the TV, so by default we sample the bottom
-    band of the frame (``frac`` of height).  Colour is a saturation-weighted
-    circular hue average (vivid content dominates instead of averaging to grey
-    / white), brightness follows the average luma of the same band.
+    Samples the bottom band by default (ambilight strip is under the TV).
+    Averages in linear light (like the eye/light mixing) and normalises the
+    chromaticity to full value, then applies a mild saturation factor.  This
+    preserves pastel colours (a light-pink scene stays light pink instead of
+    turning into a saturated red or grey/white).
     """
     frac = max(0.05, min(1.0, frac))
     x0, x1, y0, y1 = 0, w, 0, h
@@ -107,58 +108,39 @@ def average_colour(
         x1 = max(1, int(w * frac))
     elif region == "right":
         x0 = int(w * (1.0 - frac))
-    # for top/bottom ignore a small horizontal margin to skip corner logos
     if region in ("bottom", "top"):
         mx = int(w * 0.05)
         x0, x1 = x0 + mx, x1 - mx
 
     step = max(1, int(math.sqrt(max(1.0, ((x1 - x0) * (y1 - y0)) / 8000.0))))
-    sum_cos = sum_sin = sum_w = 0.0
-    sum_s = sum_v = 0.0
-    sum_r = sum_g = sum_b = sum_n = 0.0
+    sr = sg = sb = 0.0
+    n = 0.0
     for y in range(y0, y1, step):
         row = y * w * 4
         for x in range(x0, x1, step):
             i = row + x * 4
-            r, g, b = rgba[i] / 255.0, rgba[i + 1] / 255.0, rgba[i + 2] / 255.0
-            sum_r += r
-            sum_g += g
-            sum_b += b
-            sum_n += 1.0
-            mx = max(r, g, b)
-            mn = min(r, g, b)
-            if mx <= 0.001:
-                continue
-            sat = (mx - mn) / mx
-            val = mx
-            if sat <= 0.02:
-                continue
-            hh, _, _ = colorsys.rgb_to_hsv(r, g, b)
-            # vivid pixels dominate; dark/grey pixels contribute almost nothing
-            wgt = (sat * sat) * (0.08 + val)
-            ang = hh * 2.0 * math.pi
-            sum_cos += math.cos(ang) * wgt
-            sum_sin += math.sin(ang) * wgt
-            sum_w += wgt
-            sum_s += sat * wgt
-            sum_v += val * wgt
+            sr += (rgba[i] / 255.0) ** 2.2
+            sg += (rgba[i + 1] / 255.0) ** 2.2
+            sb += (rgba[i + 2] / 255.0) ** 2.2
+            n += 1.0
 
-    if sum_n == 0:
-        return [0, 0, 0], 0
-    avg_r, avg_g, avg_b = sum_r / sum_n, sum_g / sum_n, sum_b / sum_n
-    luma_all = 0.2126 * avg_r + 0.7152 * avg_g + 0.0722 * avg_b
+    if n == 0:
+        return [0, 0, 0], 15
+    r, g, b = sr / n, sg / n, sb / n
+    luma_lin = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    mx = max(r, g, b)
+    if mx <= 1e-5:
+        return [0, 0, 0], 15
 
-    if sum_w > 1e-6:
-        hue = (math.atan2(sum_sin, sum_cos) / (2.0 * math.pi)) % 1.0
-        sat_v = min(1.0, (sum_s / sum_w) * saturation)
-        val_v = min(1.0, sum_v / sum_w)
-        r, g, b = colorsys.hsv_to_rgb(hue, sat_v, val_v)
-    else:
-        # grey/white scene: no saturated pixels, use plain average colour
-        r, g, b = avg_r, avg_g, avg_b
+    # normalise chromaticity in linear light, convert back to sRGB
+    r, g, b = (r / mx) ** (1.0 / 2.2), (g / mx) ** (1.0 / 2.2), (b / mx) ** (1.0 / 2.2)
+    hh, ss, _vv = colorsys.rgb_to_hsv(min(1.0, r), min(1.0, g), min(1.0, b))
+    ss = min(1.0, ss * max(0.0, saturation))
+    rr, gg, bb = colorsys.hsv_to_rgb(hh, ss, 1.0)
+    rgb = [int(max(0.0, min(1.0, v)) * 255) for v in (rr, gg, bb)]
 
-    rgb = [int(max(0.0, min(1.0, r)) * 255), int(max(0.0, min(1.0, g)) * 255), int(max(0.0, min(1.0, b)) * 255)]
-    brightness = int(18 + (luma_all ** 0.8) * 229)
+    luma_srgb = luma_lin ** (1.0 / 2.2)
+    brightness = int(15 + (luma_srgb ** 0.8) * 230)
     brightness = max(15, min(240, brightness))
     return rgb, brightness
 
@@ -196,7 +178,7 @@ def main() -> int:
     ap.add_argument("--adb-host", default="192.168.89.253:5555")
     ap.add_argument("--adb", default=os.environ.get("ADB", "adb"))
     ap.add_argument("--fps", type=float, default=2.0)
-    ap.add_argument("--saturation", type=float, default=1.7)
+    ap.add_argument("--saturation", type=float, default=1.25)
     ap.add_argument("--region", default="bottom", choices=["bottom", "top", "left", "right", "full"])
     ap.add_argument("--bottom-frac", type=float, default=0.2, help="fraction of frame height/width sampled for edge regions")
     ap.add_argument("--alpha", type=float, default=0.55, help="colour smoothing 0..1")
