@@ -96,6 +96,18 @@ static zcl_colorInfo_t colorInfo = {
 static ev_timer_event_t *colorTimerEvt = NULL;
 static ev_timer_event_t *colorLoopTimerEvt = NULL;
 
+/* Short 240 ms fade for XY colour updates (TV ambilight / HA colour): PWM is
+ * interpolated on a 20 ms timer while reported currentX/currentY jump to the
+ * target immediately. */
+#define XY_FADE_STEPS 12
+static ev_timer_event_t *xyFadeTimerEvt = NULL;
+static u16 xyOutX = 0, xyOutY = 0;
+static u16 xyFadeTargetX = 0, xyFadeTargetY = 0;
+static u16 xyFadeCurX = 0, xyFadeCurY = 0;
+static u8 xyFadeSteps = 0;
+static u8 xyFadeInited = 0;
+static void xyFade_stop(void);
+
 /**********************************************************************
  * FUNCTIONS
  */
@@ -189,7 +201,19 @@ void sampleLight_updateColor(void)
 
 	if (pColor->colorMode == ZCL_COLOR_MODE_CURRENT_X_Y)
 	{
-		hwLight_colorUpdate_XY2RGB(pColor->currentX, pColor->currentY, pLevel->curLevel);
+		if (xyFadeTimerEvt)
+		{
+			/* keep the in-progress fade position (e.g. level command arrived
+			 * in the same Zigbee frame as move_to_color) */
+			hwLight_colorUpdate_XY2RGB(xyFadeCurX, xyFadeCurY, pLevel->curLevel);
+		}
+		else
+		{
+			xyOutX = pColor->currentX;
+			xyOutY = pColor->currentY;
+			xyFadeInited = 1;
+			hwLight_colorUpdate_XY2RGB(pColor->currentX, pColor->currentY, pLevel->curLevel);
+		}
 	}
 	else if (pColor->colorMode == ZCL_COLOR_MODE_CURRENT_HUE_SATURATION)
 	{
@@ -842,6 +866,7 @@ void sampleLight_effectAttrWritten(void)
 		ltgGap = 0;
 	}
 
+	xyFade_stop();
 	effectMode = mode;
 	pColor->colorMode = ZCL_COLOR_MODE_CURRENT_HUE_SATURATION;
 	pColor->enhancedColorMode = ZCL_ENHANCED_COLOR_MODE_CURRENT_HUE_SATURATION;
@@ -1186,6 +1211,61 @@ static void sampleLight_moveToHueAndSaturationProcess(zcl_colorCtrlMoveToHueAndS
 }
 
 
+static void xyFade_stop(void)
+{
+	if (xyFadeTimerEvt)
+	{
+		TL_ZB_TIMER_CANCEL(&xyFadeTimerEvt);
+		xyFadeTimerEvt = NULL;
+	}
+	xyFadeSteps = 0;
+}
+
+static s32 sampleLight_xyFadeTimerCb(void *arg)
+{
+	zcl_levelAttr_t *pLevel = zcl_levelAttrGet();
+	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
+	(void)arg;
+
+	if (!pOnOff->onOff)
+	{
+		xyFadeTimerEvt = NULL;
+		xyFadeSteps = 0;
+		return -1;
+	}
+	if (xyFadeSteps == 0)
+	{
+		xyFadeTimerEvt = NULL;
+		return -1;
+	}
+	{
+		s32 dx = (s32)xyFadeTargetX - (s32)xyFadeCurX;
+		s32 dy = (s32)xyFadeTargetY - (s32)xyFadeCurY;
+		s32 nx = (s32)xyFadeCurX + dx / (s32)xyFadeSteps;
+		s32 ny = (s32)xyFadeCurY + dy / (s32)xyFadeSteps;
+		if (nx < 0) nx = 0;
+		if (nx > 0xFFFF) nx = 0xFFFF;
+		if (ny < 0) ny = 0;
+		if (ny > 0xFFFF) ny = 0xFFFF;
+		xyFadeCurX = (u16)nx;
+		xyFadeCurY = (u16)ny;
+	}
+	if (xyFadeSteps <= 1)
+	{
+		xyFadeCurX = xyFadeTargetX;
+		xyFadeCurY = xyFadeTargetY;
+		xyOutX = xyFadeTargetX;
+		xyOutY = xyFadeTargetY;
+		xyFadeSteps = 0;
+		hwLight_colorUpdate_XY2RGB(xyOutX, xyOutY, pLevel->curLevel);
+		xyFadeTimerEvt = NULL;
+		return -1;
+	}
+	xyFadeSteps--;
+	hwLight_colorUpdate_XY2RGB(xyFadeCurX, xyFadeCurY, pLevel->curLevel);
+	return 0;
+}
+
 /***
  * 
  * HEAVY TODO BELOW this is entirely unimplemented and causing issues if XY support is indicated!
@@ -1212,7 +1292,32 @@ static void sampleLight_moveToColorProcess(zcl_colorCtrlMoveToColorCmd_t *cmd)
 	pColor->currentX = cmd->colorX;
 	pColor->currentY = cmd->colorY;
 	sampleLight_colorTimerStop();
-	light_fresh();
+
+	if (!xyFadeInited)
+	{
+		xyFadeInited = 1;
+		xyOutX = cmd->colorX;
+		xyOutY = cmd->colorY;
+		xyFadeTargetX = cmd->colorX;
+		xyFadeTargetY = cmd->colorY;
+		light_fresh();
+		return;
+	}
+	xyFadeTargetX = cmd->colorX;
+	xyFadeTargetY = cmd->colorY;
+	if (!xyFadeTimerEvt)
+	{
+		xyFadeCurX = xyOutX;
+		xyFadeCurY = xyOutY;
+	}
+	else
+	{
+		TL_ZB_TIMER_CANCEL(&xyFadeTimerEvt);
+		xyFadeTimerEvt = NULL;
+	}
+	xyFadeSteps = XY_FADE_STEPS;
+	xyFadeTimerEvt = TL_ZB_TIMER_SCHEDULE(sampleLight_xyFadeTimerCb, NULL, ZCL_COLOR_CHANGE_INTERVAL);
+	gLightCtx.lightAttrsChanged = TRUE;
 }
 
 /*********************************************************************
@@ -1691,6 +1796,10 @@ status_t sampleLight_colorCtrlCb(zclIncomingAddrInfo_t *pAddrInfo, u8 cmdId, voi
 {
 	if (pAddrInfo->dstEp == SAMPLE_LIGHT_ENDPOINT)
 	{
+		if (cmdId != ZCL_CMD_LIGHT_COLOR_CONTROL_MOVE_TO_COLOR)
+		{
+			xyFade_stop();
+		}
 		/* In external/music mode normal colour commands are expected and must not cancel the mode. */
 		if (!(effectMode == EFFECT_MODE_MUSIC && cmdId != ZCL_CMD_LIGHT_COLOR_CONTROL_COLOR_LOOP_SET))
 		{

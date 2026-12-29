@@ -224,7 +224,7 @@ def main() -> int:
     ap.add_argument("--saturation", type=float, default=1.25)
     ap.add_argument("--region", default="bottom", choices=["bottom", "top", "left", "right", "full"])
     ap.add_argument("--bottom-frac", type=float, default=0.2, help="fraction of frame height/width sampled for edge regions")
-    ap.add_argument("--alpha", type=float, default=0.35, help="base colour smoothing 0..1 (adaptive up to 0.8)")
+    ap.add_argument("--alpha", type=float, default=0.8, help="base colour smoothing 0..1 (adaptive up to 1.0)")
     ap.add_argument("--fixed-brightness", type=int, default=0, help="0 = auto from frame luma")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--test", action="store_true", help="synthetic frames, no TV needed")
@@ -294,10 +294,10 @@ def main() -> int:
                         # adaptive easing: small drift stays silky, big scene changes
                         # catch up quickly instead of lagging behind the TV frame
                         delta = max(abs(rgb[i] - smooth_rgb[i]) for i in range(3))
-                        a = min(0.8, base + (delta / 255.0) * 0.45)
+                        a = min(1.0, base + (delta / 255.0) * 0.45)
                         smooth_rgb = [int(smooth_rgb[i] + (rgb[i] - smooth_rgb[i]) * a) for i in range(3)]
                         bdelta = abs(bright - smooth_bright)
-                        ab = min(0.8, base + (bdelta / 255.0) * 0.45)
+                        ab = min(1.0, base + (bdelta / 255.0) * 0.45)
                         smooth_bright = int(smooth_bright + (bright - smooth_bright) * ab)
 
                     if args.dry_run:
